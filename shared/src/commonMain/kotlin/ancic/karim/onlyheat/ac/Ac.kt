@@ -125,7 +125,8 @@ internal interface AcProtocol {
     suspend fun scan(hosts: List<String>): List<FoundAc>
     suspend fun bind(found: FoundAc): LinkedAc
     suspend fun status(ac: LinkedAc): AcState
-    suspend fun apply(ac: LinkedAc, change: AcChange, isCurrent: () -> Boolean)
+    /** Returns true if the reply confirms this change, or false if a status read-back is required. */
+    suspend fun apply(ac: LinkedAc, change: AcChange, isCurrent: () -> Boolean): Boolean
     /** A reset unit of this brand, seen by its own Wi-Fi in a Wi-Fi scan; null if that Wi-Fi isn't one. */
     fun hotspot(ssid: String, bssid: String): FoundAc? = null
     /** Gives a unit that [FoundAc.needsWifi] the home Wi-Fi, joining its own Wi-Fi first when found by [hotspot]. */
@@ -151,14 +152,14 @@ internal suspend fun AcProtocol.applyConfirmed(ac: LinkedAc, change: AcChange, i
     if (!isCurrent()) throw AcUnreachable()
     if (change == AcChange()) return null
     try {
-        apply(ac, change, isCurrent)
-        return null
+        if (apply(ac, change, isCurrent)) return null
     } catch (e: AcUnreachable) {
         if (!isCurrent()) throw e
-        val actual = attempt { status(ac) }.getOrNull()
-        if (actual == null || change.on(actual) != actual) throw AcUnreachable(actual)
-        return actual
     }
+    if (!isCurrent()) throw AcUnreachable()
+    val actual = attempt { status(ac) }.getOrNull()
+    if (actual == null || change.on(actual) != actual) throw AcUnreachable(actual)
+    return actual
 }
 
 private val scanLock = Mutex()

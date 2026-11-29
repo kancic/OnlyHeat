@@ -4,16 +4,27 @@ import ancic.karim.onlyheat.data.log
 import ancic.karim.onlyheat.data.str
 import com.russhwolf.settings.Settings
 import io.ktor.network.selector.SelectorManager
+import io.ktor.network.sockets.BoundDatagramSocket
 import io.ktor.network.sockets.Datagram
 import io.ktor.network.sockets.InetSocketAddress
+import io.ktor.network.sockets.SocketAddress
 import io.ktor.network.sockets.aSocket
+import io.ktor.network.sockets.isClosed
 import io.ktor.utils.io.core.buildPacket
 import io.ktor.utils.io.core.readText
 import io.ktor.utils.io.core.writeText
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import kotlinx.serialization.json.*
@@ -40,23 +51,85 @@ internal fun greeDecrypt(pack: String, key: String): String =
 
 private val selector by lazy { SelectorManager(Dispatchers.IO) }
 
-/** Sends one datagram to each host on [port] and collects the replies that arrive within [wait]. */
-private suspend fun udpExchange(
-    hosts: List<String>, port: Int, message: String, wait: Duration, first: Boolean = false,
-    isCurrent: () -> Boolean = { true },
-): List<Pair<String, String>> = aSocket(selector).udp().bind().use { socket ->
-    if (!isCurrent()) throw AcUnreachable()
-    hosts.forEach { socket.send(Datagram(buildPacket { writeText(message) }, InetSocketAddress(it, port))) }
-    val replies = mutableListOf<Pair<String, String>>()
-    withTimeoutOrNull(wait) {
-        for (d in socket.incoming) {
-            // resolveAddress: the raw IP, never a reverse DNS lookup.
-            val from = (d.address as? InetSocketAddress)?.resolveAddress()?.joinToString(".") { (it.toInt() and 0xFF).toString() }
-            if (from != null) replies += from to d.packet.readText()
-            if (first && replies.isNotEmpty()) break
+// One long-lived socket (one source port) for every exchange, like Gree+, instead of a new port per request: a module
+// seeing a new client every poll is the suspect (unproven) for it freezing until power-cycled. One reader hands each datagram
+// to exchanges waiting on its sender and lets each exchange filter the reply.
+private class Waiter<T : Any>(val hosts: Set<String>, val parse: (String) -> T?) {
+    val replies = Channel<Pair<String, T>>(Channel.UNLIMITED)
+    fun offer(from: String, text: String) { parse(text)?.let { replies.trySend(from to it) } }
+}
+
+private val udpLock = Mutex() // guards udpSocket and waiters; held only briefly, never across a wait or a parse
+private var udpSocket: BoundDatagramSocket? = null
+private val waiters = mutableListOf<Waiter<*>>()
+private val udpScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+// The reader closes the socket when reception ends. The next exchange replaces a closed socket.
+private suspend fun openSocket(): BoundDatagramSocket = udpLock.withLock {
+    udpSocket?.takeUnless { it.isClosed } ?: aSocket(selector).udp().bind().also { socket ->
+        udpSocket = socket
+        udpScope.launch {
+            runCatching {
+                for (d in socket.incoming) {
+                    val from = ipv4(d.address) ?: continue
+                    val text = d.packet.readText()
+                    udpLock.withLock { waiters.filter { from in it.hosts } }.forEach { it.offer(from, text) }
+                }
+            }
+            socket.close()
         }
     }
-    replies
+}
+
+/** The sender's raw IPv4 (never a reverse DNS lookup); an IPv4-mapped IPv6 address counts as its IPv4. */
+internal fun ipv4(address: SocketAddress): String? {
+    val b = (address as? InetSocketAddress)?.resolveAddress() ?: return null
+    val mapped = b.size == 16 && (0..9).all { b[it] == 0.toByte() } && b[10] == (-1).toByte() && b[11] == (-1).toByte()
+    val v4 = if (mapped) b.copyOfRange(12, 16) else b
+    return if (v4.size == 4) v4.joinToString(".") { (it.toInt() and 0xFF).toString() } else null
+}
+
+/** Sends one datagram to each host on [port] and collects the replies from those hosts that [parse] takes within [wait]. */
+internal suspend fun <T : Any> udpExchange(
+    hosts: List<String>, port: Int, message: String, wait: Duration, first: Boolean = false,
+    isCurrent: () -> Boolean = { true }, parse: (String) -> T?,
+): List<Pair<String, T>> {
+    if (!isCurrent()) throw AcUnreachable()
+    val socket = openSocket()
+    val waiter = Waiter(hosts.toSet(), parse)
+    udpLock.withLock { waiters += waiter } // before sending, so even an instant reply finds it
+    try {
+        var sent = false
+        var sendFailure: IOException? = null
+        for (host in hosts) {
+            try {
+                socket.send(Datagram(buildPacket { writeText(message) }, InetSocketAddress(host, port)))
+                sent = true
+            } catch (e: IOException) {
+                if (socket.isClosed) throw e
+                sendFailure = e
+            }
+        }
+        if (!sent) sendFailure?.let { throw it }
+        val replies = mutableListOf<Pair<String, T>>()
+        withTimeoutOrNull(wait) {
+            for (r in waiter.replies) {
+                replies += r
+                if (first) break
+            }
+        }
+        return replies
+    } finally {
+        withContext(NonCancellable) { udpLock.withLock { waiters -= waiter } }
+    }
+}
+
+/** The "t" of the module's reply to [request]: scan → dev, bind → bindok, status → dat, cmd → res. */
+internal fun greeReplyType(request: JsonObject) = when (request.str("t")) {
+    "scan" -> "dev"
+    "bind" -> "bindok"
+    "status" -> "dat"
+    else -> "res"
 }
 
 /**
@@ -80,25 +153,33 @@ internal object Gree : AcProtocol {
     }.getOrNull()
 
     // UDP: a request or its reply can get lost. Every message here is safe to repeat (commands set absolute values).
+    // Filter by reply type and any additional checks the caller supplies.
     private suspend fun request(
-        host: String, mac: String, key: String, pack: JsonObject, isCurrent: () -> Boolean = { true },
+        host: String, mac: String, key: String, pack: JsonObject,
+        accept: (JsonObject) -> Boolean = { true }, isCurrent: () -> Boolean = { true },
     ): JsonObject {
         val message = packFor(mac, pack, key)
+        val want = greeReplyType(pack)
         repeat(2) {
             val reply = try {
-                udpExchange(listOf(host), PORT, message, 2.seconds, first = true, isCurrent = isCurrent).firstOrNull()?.second
+                udpExchange(listOf(host), PORT, message, 2.seconds, first = true, isCurrent = isCurrent) { r ->
+                    unpack(r, key)?.takeIf { it.str("t") == want && accept(it) }
+                }.firstOrNull()?.second
             } catch (e: IOException) {
                 currentCoroutineContext().ensureActive()
                 throw AcUnreachable(cause = e)
             }
-            reply?.let { unpack(it, key) }?.let { return it }
+            reply?.let { return it }
         }
         throw AcUnreachable()
     }
 
     /** [ac] on the home network, or through the Gree+ account once [withAc] gave up on that. */
-    private suspend fun request(ac: LinkedAc, pack: JsonObject, isCurrent: () -> Boolean = { true }): JsonObject =
-        if (ac.viaCloud) greeCloudRequest(cloudSettings, ac.mac, pack, isCurrent) else request(ac.host, ac.mac, ac.secret, pack, isCurrent)
+    private suspend fun request(
+        ac: LinkedAc, pack: JsonObject, accept: (JsonObject) -> Boolean = { true }, isCurrent: () -> Boolean = { true },
+    ): JsonObject =
+        if (ac.viaCloud) greeCloudRequest(cloudSettings, ac.mac, pack, isCurrent).takeIf(accept) ?: throw AcUnreachable()
+        else request(ac.host, ac.mac, ac.secret, pack, accept, isCurrent)
 
     private val cloudSettings by lazy { Settings() }
 
@@ -106,15 +187,19 @@ internal object Gree : AcProtocol {
 
     private val logged = mutableSetOf<String>()
 
+    internal fun discoveryReply(reply: String): JsonObject? =
+        unpack(reply, GENERIC_KEY)?.takeIf { it.str("t") == "dev" }
+
     // Asks each address directly: some units ignore broadcast scans.
     override suspend fun scan(hosts: List<String>): List<FoundAc> {
         val wifi = currentWifi()
-        val replies = udpExchange(hosts, PORT, """{"t":"scan"}""", 3.seconds)
+        val replies = udpExchange(hosts, PORT, """{"t":"scan"}""", 3.seconds) { r ->
+            discoveryReply(r)?.let { dev -> dev.str("mac")?.let { dev to it } }
+        }
         val ap = wifi?.takeIf { it == currentWifi() }?.let { (ssid, bssid) -> hotspot(ssid, bssid) }
-        return replies.mapNotNull { (host, reply) ->
-            val dev = unpack(reply, GENERIC_KEY) ?: return@mapNotNull null
-            val mac = dev.str("mac") ?: return@mapNotNull null
-            if (logged.add(mac)) log("Gree scan reply from $host: $dev") // once per AC; no key in it; ver tells the module firmware
+        return replies.map { (host, reply) ->
+            val (dev, mac) = reply
+            if (logged.add(mac)) log("Gree scan reply from $host: $mac, firmware ${dev.str("ver")}")
             discovered(host, mac, dev.str("name") ?: mac, ap)
         }
     }
@@ -190,13 +275,14 @@ internal object Gree : AcProtocol {
         return sent.all { (key, value) -> actual[key] == value }
     }
 
-    override suspend fun apply(ac: LinkedAc, change: AcChange, isCurrent: () -> Boolean) {
+    override suspend fun apply(ac: LinkedAc, change: AcChange, isCurrent: () -> Boolean): Boolean {
         val values = commandValues(change)
-        val reply = request(ac, buildJsonObject {
+        request(ac, buildJsonObject {
             put("t", "cmd")
             putJsonArray("opt") { values.keys.forEach { add(it) } }
             putJsonArray("p") { values.values.forEach { add(it) } }
-        }, isCurrent)
-        if (!confirms(reply, values)) throw AcUnreachable()
+        }, accept = { confirms(it, values) }, isCurrent)
+        // The shared LAN port can receive an identical acknowledgment from an earlier command.
+        return ac.viaCloud
     }
 }

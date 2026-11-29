@@ -59,6 +59,14 @@ class AcTest {
     }
 
     @Test
+    fun discoveryAcceptsOnlyDeviceReplies() {
+        fun packed(payload: String) = """{"pack":"${greeEncrypt(payload, "a3K8Bx%2r8Y7#xDh")}"}"""
+        val device = """{"t":"dev","mac":"f4911ed454bb"}"""
+        assertEquals(reply(device), Gree.discoveryReply(packed(device)))
+        assertNull(Gree.discoveryReply(packed("""{"t":"bindok","mac":"f4911ed454bb"}""")))
+    }
+
+    @Test
     fun wifiSetupNeedsTheModulesOwnWifiAndAnOkReply() {
         // A module's own Wi-Fi is named after the end of its MAC.
         val hotspot = Gree.hotspot("1ed454bb", "F4:91:1E:D4:54:BB")

@@ -149,7 +149,7 @@ internal fun CloudAc.matchesReply(reply: JsonObject): Boolean {
 internal suspend fun greeCloudRequest(s: Settings, mac: String, inner: JsonObject, isCurrent: () -> Boolean): JsonObject {
     val account = greeAccount(s) ?: throw AcUnreachable()
     val ac = account.ac(mac) ?: throw AcUnreachable()
-    val want = if (inner.str("t") == "status") "dat" else "res"
+    val want = greeReplyType(inner)
     val pack = greeEncrypt(inner.toString(), ac.key)
     fun envelope(cid: String) = buildJsonObject {
         put("t", "pack"); put("i", 0); put("uid", account.uid); put("cid", cid); put("tcid", ac.mac); put("pack", pack)
