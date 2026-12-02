@@ -118,7 +118,8 @@ private const val NOTICES_SHOWN = 3 // past this, the rest wait behind an "N mor
 
 @Composable
 internal fun RoomsTab(
-    model: HomeViewModel, acs: AcViewModel, discoverAc: (() -> Unit)?, onScheduleLocked: () -> Unit, openRoom: (String) -> Unit,
+    model: HomeViewModel, acs: AcViewModel, discoverAc: (() -> Unit)?, onScheduleLocked: () -> Unit,
+    refreshAcs: () -> Unit, openRoom: (String) -> Unit,
 ) {
     var acSheet by rememberSaveable { mutableStateOf<String?>(null) } // room id
     val notices = roomNotices(model, acs, discoverAc)
@@ -162,7 +163,7 @@ internal fun RoomsTab(
     ) { pad ->
         PullToRefreshBox(
             model.refreshing,
-            { model.refresh() },
+            { model.refresh(); refreshAcs() }, // the spinner is the rooms'; ACs fill in as they answer
             Modifier.padding(pad).fillMaxSize(),
             state = pull,
             indicator = {

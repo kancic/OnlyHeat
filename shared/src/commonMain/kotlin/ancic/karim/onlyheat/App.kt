@@ -201,6 +201,9 @@ private fun Main(
         rememberSaveable(saver = backStackSaver) { mutableStateListOf<Screen>(Screen.Main) }
     var tab by rememberSaveable { mutableStateOf(Tab.Rooms) }
     var lanAvailable by remember { mutableStateOf(hasLocalNetwork()) }
+    val refreshAcs = remember(acs, acWifi, hasLocalNetwork) {
+        { lanAvailable = hasLocalNetwork(); acs.refreshNow(lanAvailable, scanWifi = acWifi?.active == true) }
+    }
     LaunchedEffect(model, lifecycle, tab) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             if (tab == Tab.Rooms) {
@@ -269,6 +272,7 @@ private fun Main(
                                 backgroundAlerts = backgroundAlerts,
                                 onLogout = logout,
                                 onScheduleLocked = { showScheduleTip = true },
+                                refreshAcs = refreshAcs,
                                 scheduleTipOpen = showScheduleTip,
                             ) {
                                 backStack += it
@@ -334,6 +338,7 @@ private fun MainTabs(
     backgroundAlerts: ((Boolean) -> Unit)?,
     onLogout: () -> Unit,
     onScheduleLocked: () -> Unit,
+    refreshAcs: () -> Unit,
     scheduleTipOpen: Boolean, // holds the welcome tour back, so two dialogs never stack
     open: (Screen) -> Unit,
 ) {
@@ -348,7 +353,7 @@ private fun MainTabs(
                         if (tab == Tab.Rooms && !scheduleTipOpen) {
                             RoomsTip(hasAc = acs.linked.isNotEmpty(), cloudAvailable = acs.cloudAvailable)
                         }
-                        RoomsTab(model, acs, discoverAc, onScheduleLocked) { open(Screen.RoomDetail(it)) }
+                        RoomsTab(model, acs, discoverAc, onScheduleLocked, refreshAcs) { open(Screen.RoomDetail(it)) }
                     }
                     Tab.History -> HistoryTab(history, model.home?.rooms) { open(Screen.RoomDetail(it)) }
 

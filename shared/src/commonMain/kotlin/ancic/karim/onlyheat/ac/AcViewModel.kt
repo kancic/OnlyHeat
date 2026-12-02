@@ -17,6 +17,8 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.jetbrains.compose.resources.getString
 
 private const val AC_MINIMIZED = "ac.minimized2" // renamed so everyone starts minimized
@@ -60,6 +62,7 @@ internal class AcViewModel(
     private val wifiSent = mutableMapOf<String, Long>() // MAC -> when it was given the home Wi-Fi (epoch seconds)
     private var lastReport: String? = null
     private var rescan = false // after a Wi-Fi send: the cached LAN scan may still hold the AC at its own Wi-Fi's address
+    private val reading = Mutex() // the poll and a pull to refresh take turns, so an AC never gets two status requests at once
     /** Away or I'm back is switching this room's AC, so [set] ignores changes until it's done. */
     fun busy(roomId: String) = roomId in awayRooms
 
@@ -114,14 +117,16 @@ internal class AcViewModel(
     }
 
     /** [canScan] is null where access can't be checked. There, resume automatic scans after a user starts discovery.
-     *  [scanWifi]: also look for reset ACs by their own Wi-Fi ([AcWifiAccess.active]). Returns true if registration failed. */
+     *  [scanWifi]: also look for reset ACs by their own Wi-Fi ([AcWifiAccess.active]). [forceScan]: skip the cached LAN scan.
+     *  Returns true if registration failed. */
     suspend fun refresh(
-        canScan: Boolean?, scanWifi: Boolean = false, read: suspend (LinkedAc) -> AcState = { it.status() },
+        canScan: Boolean?, scanWifi: Boolean = false, forceScan: Boolean = false,
+        read: suspend (LinkedAc) -> AcState = { it.status() },
     ): Boolean {
-        this.scanWifi = scanWifi
         val onLan = mutableListOf<LinkedAc>() // answered at home: their keys are the modules' current ones
-        coroutineScope {
-            if ((canScan ?: discoveryEnabled) && !binding && !discovering) launch { updateFound() }
+        reading.withLock { coroutineScope {
+            this@AcViewModel.scanWifi = scanWifi
+            if ((canScan ?: discoveryEnabled) && !binding && !discovering) launch { updateFound(force = forceScan) }
             linked.forEach { (id, ac) ->
                 val revision = revisions[id]
                 if (id in awayRooms || pending[id]?.isActive == true) return@forEach
@@ -132,12 +137,17 @@ internal class AcViewModel(
                     if (revisions[id] == revision) states[id] = state
                 }
             }
-        }
+        } }
         linked = settings.linkedAcs(key) // an address may have moved, or a reset AC was paired again (withAc)
         cloudUser = greeAccount(settings)?.user // a refused token signs out
         // Missing from the account or under an old key (a reset, wherever it was paired again): register it. A failure
         // retries next refresh. ponytail: every refresh while it fails; back off if Gree ever minds.
         return cloudUser != null && addToCloud(onLan, reportFailure = false)
+    }
+
+    /** A pull to refresh: scans the LAN afresh, and finishes even if the screen that asked goes away. */
+    fun refreshNow(canScan: Boolean?, scanWifi: Boolean) {
+        viewModelScope.launch { refresh(canScan, scanWifi, forceScan = true) }
     }
 
     fun assign(ac: FoundAc, roomId: String) = viewModelScope.launch {
