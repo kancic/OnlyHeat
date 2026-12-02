@@ -1,14 +1,11 @@
 package ancic.karim.onlyheat.feature.schedule
 
-import ancic.karim.onlyheat.data.LocalApi
 import ancic.karim.onlyheat.data.ScheduleEntry
-import ancic.karim.onlyheat.data.WrongDashboardPin
-import ancic.karim.onlyheat.data.savePin
-import ancic.karim.onlyheat.data.savedPin
 import ancic.karim.onlyheat.res.*
 import ancic.karim.onlyheat.ui.ArrowBack
-import ancic.karim.onlyheat.ui.LanControllerPicker
+import ancic.karim.onlyheat.ui.rememberLanControllerPicker
 import ancic.karim.onlyheat.ui.Message
+import ancic.karim.onlyheat.ui.OnlyHeatTheme
 import ancic.karim.onlyheat.ui.PinField
 import ancic.karim.onlyheat.ui.TempStepper
 import ancic.karim.onlyheat.ui.cappedPadding
@@ -29,8 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.russhwolf.settings.Settings
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalTime
@@ -38,6 +35,7 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
+import org.koin.compose.viewmodel.koinViewModel
 
 private val DAYS = listOf(
     "0" to Res.string.day_every, "Mon" to Res.string.day_mon, "Tue" to Res.string.day_tue,
@@ -51,48 +49,20 @@ fun ScheduleScreen(
     host: String, requestLocalNetwork: suspend () -> Boolean, onSaved: () -> Unit, onBack: () -> Unit,
 ) {
     val settings = koinInject<Settings>()
-    val controllerPicker = remember { LanControllerPicker(settings) }
-    var pin by remember { mutableStateOf(savedPin(settings)) }
-    val local = remember(host, pin) { pin?.let { LocalApi(host, it, settings) { controllerPicker.ask() } } }
-    val m = viewModel { ScheduleViewModel() }
-    var state by m.state
-    val rooms by m.rooms
-    val saved by m.saved
+    val controllerPicker = rememberLanControllerPicker()
+    val m = koinViewModel<ScheduleViewModel>()
+    m.host = host
+    val state = m.state
+    val rooms = m.rooms
+    val saved = m.saved
     val entries = m.entries
     var saving by remember { mutableStateOf(false) } // not in the model: a recreation cancels the save
-    var wrongPin by m.wrongPin
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
-    fun clearWrongPin() {
-        savePin(settings, null)
-        pin = null
-        wrongPin = true
-        state = Load.NeedPin
-    }
+    suspend fun load() { if (!m.load(requestLocalNetwork, controllerPicker)) onBack() }
 
-    suspend fun load() {
-        // The controller was just reached: no need to look for it again.
-        if (local == null && wrongPin) { state = Load.NeedPin; return }
-        state = Load.Busy
-        if (!requestLocalNetwork()) { state = Load.Failed(getString(Res.string.local_permission_denied)); return }
-        try {
-            val api = local ?: run {
-                // The controller first, then its PIN.
-                if (controllerPicker.find(host) == null) { onBack(); return } // the user cancelled the picker
-                state = Load.NeedPin
-                return
-            }
-            m.showSchedule(api.schedule())
-        } catch (e: WrongDashboardPin) {
-            clearWrongPin()
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            state = Load.Failed(errorText(e))
-        }
-    }
-
-    LaunchedEffect(local) { if (m.needsLoad) load() }
+    LaunchedEffect(host, m.pin) { if (m.needsLoad) load() } // host: a load against the hotspot retries once the address arrives
     controllerPicker.Dialog(host)
 
     val scroll = collapsingBar()
@@ -128,13 +98,10 @@ fun ScheduleScreen(
                     onClick = {
                         saving = true
                         scope.launch {
-                            m.save { local!!.save(it) }.onSuccess {
+                            m.save(controllerPicker).onSuccess {
                                 onSaved()
                                 snackbar.showSnackbar(getString(Res.string.schedule_saved))
-                            }.onFailure {
-                                if (it is WrongDashboardPin) clearWrongPin()
-                                snackbar.showSnackbar(errorText(it))
-                            }
+                            }.onFailure { snackbar.showSnackbar(errorText(it)) }
                             saving = false
                         }
                     },
@@ -153,7 +120,7 @@ fun ScheduleScreen(
             val fill = Modifier.verticalScroll(formScroll).heightIn(min = maxHeight)
             when (val s = state) {
                 Load.Busy -> LoadingIndicator(Modifier.size(64.dp).align(Alignment.Center))
-                Load.NeedPin -> PinPrompt(fill, wrongPin) { savePin(settings, it); pin = it; wrongPin = false }
+                Load.NeedPin -> PinPrompt(fill, m.wrongPin, m::enterPin)
                 is Load.Failed -> Message("${s.message}\n${stringResource(Res.string.schedule_local_only)}", fill.fillMaxWidth()) {
                     scope.launch { load() }
                 }
@@ -267,4 +234,10 @@ private fun PinPrompt(modifier: Modifier, wrong: Boolean, onPin: (String) -> Uni
             modifier = Modifier.fillMaxWidth().height(ButtonDefaults.MediumContainerHeight),
         ) { Text(stringResource(Res.string.connect)) }
     }
+}
+
+@Preview
+@Composable
+private fun EntryCardPreview() = OnlyHeatTheme {
+    EntryCard(ScheduleEntry("3", "Mon", "06:00", "22:00", 21.5), listOf("3" to "Bedroom", "1" to "Bathroom"), {}, {})
 }

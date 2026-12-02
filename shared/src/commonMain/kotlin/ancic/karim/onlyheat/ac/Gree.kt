@@ -227,7 +227,8 @@ internal object Gree : AcProtocol {
         if (reply != null && !wifiAccepted(reply)) throw AcUnreachable()
     }
 
-    /** A module's own Wi-Fi is named after the end of its MAC (BSSID f4:91:1e:d4:54:bb: "1ed454bb"); its password is fixed. */
+    /** A module's own Wi-Fi is named after the end of its MAC (BSSID f4:91:1e:d4:54:bb: "1ed454bb"). Not a secret:
+     *  every Gree Wi-Fi module ships with this password for its setup hotspot (see docs/gree-lan-1.27.3.3.md). */
     private const val AP_PASSWORD = "12345678"
 
     override fun hotspot(ssid: String, bssid: String): FoundAc? {

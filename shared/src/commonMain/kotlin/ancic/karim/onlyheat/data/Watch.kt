@@ -58,16 +58,16 @@ internal fun removeBoost(s: Settings, room: String) = s.remove("boost.$room")
  * Ends boosts whose time is up: restores the old target, unless the user changed the target meanwhile.
  * Safe to call from the app or Android worker. Throws if the cloud can't be reached, so callers retry.
  */
-suspend fun endExpiredBoosts(api: HeatApi, key: String?, s: Settings) {
+suspend fun endExpiredBoosts(repo: HeatRepository, key: String?, s: Settings) {
     key ?: return
     val due = loadBoosts(s).filter { it.until <= nowSeconds() }
     if (due.isEmpty()) return
-    val rooms = api.home(key).rooms.associateBy { it.id }
+    val rooms = repo.home(key).rooms.associateBy { it.id }
     // The app may extend or stop a boost while this runs: only touch the one that was loaded.
     fun unchanged(b: Boost) = loadBoosts(s).find { it.room == b.room } == b
     for (b in due) {
         if (!unchanged(b)) continue
-        if (rooms[b.room]?.target == b.target) api.setTemp(key, b.room, b.restore)
+        if (rooms[b.room]?.target == b.target) repo.setTemp(key, b.room, b.restore)
         if (unchanged(b)) removeBoost(s, b.room)
     }
 }
@@ -235,11 +235,11 @@ fun alertsEnabled(s: Settings) = s.getBoolean("alerts.on", false)
 data class AlertNote(val text: String, val acLinks: List<String> = emptyList(), val firmware: String? = null)
 
 /** One background check: returns what to notify. Called by the Android worker every ~20 minutes. */
-suspend fun checkAlerts(api: HeatApi, s: Settings): List<AlertNote> = checkAlerts(api, s, ::acTipState)
+suspend fun checkAlerts(repo: HeatRepository, s: Settings): List<AlertNote> = checkAlerts(repo, s, ::acTipState)
 
-internal suspend fun checkAlerts(api: HeatApi, s: Settings, readAc: suspend (LinkedAc) -> AcState?): List<AlertNote> {
+internal suspend fun checkAlerts(repo: HeatRepository, s: Settings, readAc: suspend (LinkedAc) -> AcState?): List<AlertNote> {
     val key = savedAuthKey(s) ?: return emptyList()
-    val result = attempt { api.home(key) }
+    val result = attempt { repo.home(key) }
     val e = result.exceptionOrNull()
     // Same reading as the Connection check: an error answer from the cloud = it lost the controller;
     // no answer at all = this phone is offline, which says nothing about the house.
@@ -249,7 +249,7 @@ internal suspend fun checkAlerts(api: HeatApi, s: Settings, readAc: suspend (Lin
     if (home != null && home.outdoorTemp == null) {
         val warm = loadWatch(s).warm
         if (home.rooms.any { it.isAcCandidate(warm, warmAbove) }) {
-            val weather = attempt { api.weather(key) }.getOrNull()
+            val weather = attempt { repo.weather(key) }.getOrNull()
             home = home.copy(outdoorTemp = weather?.temp)
         }
     }

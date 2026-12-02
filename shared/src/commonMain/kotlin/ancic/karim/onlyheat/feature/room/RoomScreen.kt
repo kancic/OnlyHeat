@@ -6,9 +6,6 @@ import ancic.karim.onlyheat.ac.acValue
 import ancic.karim.onlyheat.ac.floorIcon
 import ancic.karim.onlyheat.data.Boost
 import ancic.karim.onlyheat.data.FIRMWARE
-import ancic.karim.onlyheat.data.HeatApi
-import ancic.karim.onlyheat.data.Point
-import ancic.karim.onlyheat.data.ReadingDao
 import ancic.karim.onlyheat.data.Room
 import ancic.karim.onlyheat.data.Smart
 import ancic.karim.onlyheat.data.attempt
@@ -17,7 +14,6 @@ import ancic.karim.onlyheat.data.fmt1
 import ancic.karim.onlyheat.data.hasThermalIntelligence
 import ancic.karim.onlyheat.data.isCold
 import ancic.karim.onlyheat.data.log
-import ancic.karim.onlyheat.data.store
 import ancic.karim.onlyheat.feature.history.Legend
 import ancic.karim.onlyheat.feature.history.StatsLine
 import ancic.karim.onlyheat.feature.history.TempChart
@@ -30,6 +26,7 @@ import ancic.karim.onlyheat.ui.Group
 import ancic.karim.onlyheat.ui.MorphBlob
 import ancic.karim.onlyheat.ui.NightInk
 import ancic.karim.onlyheat.ui.NightSky
+import ancic.karim.onlyheat.ui.OnlyHeatTheme
 import ancic.karim.onlyheat.ui.RollingTemp
 import ancic.karim.onlyheat.ui.RoomActivity
 import ancic.karim.onlyheat.ui.Section
@@ -51,23 +48,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.russhwolf.settings.Settings
-import kotlinx.coroutines.delay
+import kotlin.math.floor
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
-import kotlin.math.floor
-import kotlin.time.Duration.Companion.minutes
 
 /** Room detail: 24 h chart from /getRoomLog, boost and the smart-heating switch. */
 @Composable
-fun RoomScreen(
-    api: HeatApi, key: String, room: Room, boost: Boost?,
+internal fun RoomScreen(
+    m: RoomViewModel, room: Room, boost: Boost?,
     onBoost: (minutes: Int) -> Unit, onStopBoost: () -> Unit, onSmartChanged: () -> Unit,
     ac: AcView? = null, // the room's AC: the hero then shows the floor and the AC as two equal lines and animates for both
     acCard: @Composable (AcView) -> Unit = {}, // its controls, under the chart
@@ -75,24 +71,12 @@ fun RoomScreen(
     onBack: () -> Unit,
 ) {
     val settings = koinInject<Settings>()
-    val history = koinInject<ReadingDao>()
-    var log by remember { mutableStateOf<List<Point>?>(null) }
-    var smart by remember { mutableStateOf<Smart?>(null) }
-    var logError by remember { mutableStateOf<String?>(null) }
-    var smartError by remember { mutableStateOf<String?>(null) }
 
     // The log has 5-minute points, so reload at that pace while the screen is visible.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(room.id) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                attempt { api.roomLog(key, room.id).also { history.store(room.id, it) } }
-                    .onSuccess { log = it; logError = null }.onFailure { logError = errorText(it) }
-                attempt { api.smart(key, room.id) }
-                    .onSuccess { smart = it; smartError = null }.onFailure { smartError = errorText(it) }
-                delay(5.minutes)
-            }
-        }
+    LaunchedEffect(m) {
+        var recreated = true // the first start in this composition; later ones are returns to the foreground
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { m.keepFresh(waitOut = recreated.also { recreated = false }) }
     }
 
     SubScreen(
@@ -152,15 +136,15 @@ fun RoomScreen(
             Section(
                 stringResource(Res.string.last_24h), null, ChartIcon, MaterialShapes.Cookie9Sided,
                 below = {
-                    val l = log
+                    val l = m.log
                     if (l == null) Box(Modifier.fillMaxWidth().height(220.dp), Alignment.Center) {
-                        logError?.let { Text(it, color = MaterialTheme.colorScheme.error) } ?: LoadingIndicator()
+                        m.logError?.let { Text(it, color = MaterialTheme.colorScheme.error) } ?: LoadingIndicator()
                     }
                     else {
                         StatsLine(l, MaterialTheme.typography.titleSmall)
                         TempChart(l, Modifier.fillMaxWidth().height(220.dp), interactive = true)
                         Legend()
-                        logError?.let { Text(it, color = MaterialTheme.colorScheme.error) } // stale chart, refresh failed
+                        m.logError?.let { Text(it, color = MaterialTheme.colorScheme.error) } // stale chart, refresh failed
                         val temps = l.mapNotNull { it.current }
                         if (temps.isNotEmpty()) Text(
                             stringResource(Res.string.min_max, fmt1(temps.min()), fmt1(temps.max())),
@@ -174,14 +158,11 @@ fun RoomScreen(
             ac?.let { acCard(it) }
             val supported = remember { hasThermalIntelligence(settings.getStringOrNull(FIRMWARE)) }
             // Old firmware: only show it while it's on, so it can be turned off.
-            val showSmart = supported || smart?.on == true
+            val showSmart = supported || m.smart?.on == true
             Group { // the room's heating controls in one block, like a Settings section
                 item("boost") { BoostCard(boost, onBoost, onStopBoost) }
                 if (showSmart) item("smart") {
-                    SmartCard(api, key, room, smart, smartError, supported) {
-                        smart = it
-                        onSmartChanged()
-                    }
+                    SmartCard(room, m.smart, m.smartError, supported, m::setSmart, onSmartChanged)
                 }
             }
           }
@@ -224,7 +205,10 @@ private fun BoostCard(boost: Boost?, onBoost: (Int) -> Unit, onStop: () -> Unit)
 }
 
 @Composable
-private fun SmartCard(api: HeatApi, key: String, room: Room, smart: Smart?, loadError: String?, supported: Boolean, onSmart: (Smart) -> Unit) {
+private fun SmartCard(
+    room: Room, smart: Smart?, loadError: String?, supported: Boolean,
+    setSmart: suspend (on: Boolean, target: Double) -> Smart, onSmartChanged: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf<String?>(null) }
@@ -234,9 +218,8 @@ private fun SmartCard(api: HeatApi, key: String, room: Room, smart: Smart?, load
         busy = true; msg = null
         scope.launch {
             attempt {
-                api.setSmart(key, room.id, on, target)
-                val now = api.smart(key, room.id) // read back, like temperatures
-                onSmart(now)
+                val now = setSmart(on, target)
+                onSmartChanged()
                 if (now.on != on) msg = getString(
                     if (room.schedule) Res.string.smart_rejected_schedule else Res.string.smart_rejected
                 )
@@ -279,4 +262,18 @@ private fun SmartCard(api: HeatApi, key: String, room: Room, smart: Smart?, load
             Text(stringResource(Res.string.turn_off))
         }
     }
+}
+
+private val previewRoom = Room("1", "Living room", current = 21.4, target = 22.0, humidity = 45.0, heating = true, smart = false, schedule = false)
+
+@Preview
+@Composable
+private fun BoostCardPreview() = OnlyHeatTheme {
+    BoostCard(Boost("1", until = 1_767_225_600, target = 24.0, restore = 22.0), onBoost = {}, onStop = {})
+}
+
+@Preview
+@Composable
+private fun SmartCardPreview() = OnlyHeatTheme {
+    SmartCard(previewRoom, Smart(on = true, target = 22.5), loadError = null, supported = true, setSmart = { on, t -> Smart(on, t) }) {}
 }

@@ -1,21 +1,13 @@
 package ancic.karim.onlyheat.feature.login
 
-import ancic.karim.onlyheat.data.ApiException
-import ancic.karim.onlyheat.data.ControllerUnreachable
 import ancic.karim.onlyheat.data.DashboardTarget
 import ancic.karim.onlyheat.data.HOTSPOT
-import ancic.karim.onlyheat.data.HeatApi
-import ancic.karim.onlyheat.data.LocalApi
 import ancic.karim.onlyheat.data.Pairing
-import ancic.karim.onlyheat.data.VerifiedDashboard
-import ancic.karim.onlyheat.data.attempt
-import ancic.karim.onlyheat.data.saveLoginDashboard
 import ancic.karim.onlyheat.res.*
 import ancic.karim.onlyheat.ui.FlameIcon
 import ancic.karim.onlyheat.ui.Heat
-import ancic.karim.onlyheat.ui.LanControllerPicker
+import ancic.karim.onlyheat.ui.rememberLanControllerPicker
 import ancic.karim.onlyheat.ui.PinField
-import ancic.karim.onlyheat.ui.errorText
 import ancic.karim.onlyheat.ui.expanded
 import ancic.karim.onlyheat.ui.flames
 import ancic.karim.onlyheat.ui.pinComplete
@@ -47,104 +39,43 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.russhwolf.settings.Settings
-import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
-import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
+import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
 internal fun LoginScreen(
-    api: HeatApi,
     requestLocalNetwork: suspend () -> Boolean,
     statusBarOnDark: (Boolean) -> Unit,
     onKey: (Pairing) -> Unit,
 ) {
-    var pin by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val settings = koinInject<Settings>()
-    val controllerPicker = remember { LanControllerPicker(settings) }
+    val controllerPicker = rememberLanControllerPicker()
+    val m = koinViewModel<LoginViewModel>()
     var way by rememberSaveable { mutableStateOf<LoginWay?>(null) }
-    var dashboardPin by remember { mutableStateOf("") }
-    var controller by remember { mutableStateOf<DashboardTarget?>(null) }
-    var pendingDashboard by remember { mutableStateOf<VerifiedDashboard?>(null) }
     NavigationBackHandler(
         rememberNavigationEventState(NavigationEventInfo.None),
-        isBackEnabled = way != null && !busy,
-        onBackCompleted = { way = null; error = null }
+        isBackEnabled = way != null && !m.busy,
+        onBackCompleted = { way = null; m.error = null }
     )
-    suspend fun login(submittedPin: String) {
-        attempt { api.login(submittedPin) }
-            .onSuccess { settings.saveLoginDashboard(submittedPin, pendingDashboard); onKey(it) }
-            .onFailure {
-                error =
-                    if (it is ApiException && it.message?.contains("PIN") == true) getString(Res.string.pin_wrong)
-                    else errorText(it)
-            }
-    }
-
-    fun connect() {
-        if (busy) return
-        val submittedPin = pin
-        busy = true
-        scope.launch { login(submittedPin); busy = false }
-    }
-
-    // The other way in: pick the controller (its own Wi-Fi or the home Wi-Fi), then read the API PIN from its dashboard.
-    fun onLan(block: suspend () -> Unit) {
-        if (busy) return
-        busy = true
-        error = null
-        scope.launch {
-            if (!requestLocalNetwork()) error = getString(Res.string.local_permission_denied)
-            else attempt { block() }.onFailure { error = errorText(it) }
-            busy = false
-        }
-    }
-
-    fun findController(change: Boolean) = onLan {
-        controllerPicker.find(HOTSPOT, change, save = false)?.let {
-            if (it != controller) dashboardPin = ""
-            controller = it
-        }
-    }
-
-    fun fromController() {
-        val selected = controller ?: return
-        val submittedPin = dashboardPin
-        onLan {
-            val verified = try {
-                LocalApi(HOTSPOT, submittedPin, settings) { null }.apiPin(selected)
-            } catch (e: ControllerUnreachable) {
-                controller = null
-                dashboardPin = ""
-                throw e
-            }
-            pendingDashboard = verified
-            pin = verified.apiPin
-            login(verified.apiPin)
-            // Show cloud errors beside the API PIN so it can be retried.
-            if (error != null) way = LoginWay.Manual
-        }
-    }
 
     val form: @Composable (Modifier) -> Unit = { modifier ->
         LoginForm(
             modifier,
             way,
-            { way = it; error = null },
-            pin,
-            { pin = it.trim(); error = null },
-            dashboardPin,
-            { dashboardPin = it; error = null },
-            controller,
-            ::findController,
-            error,
-            busy,
-            ::connect,
-            ::fromController,
+            { way = it; m.error = null },
+            m.pin,
+            m::typePin,
+            m.dashboardPin,
+            m::typeDashboardPin,
+            m.controller,
+            { change -> m.findController(scope, requestLocalNetwork, controllerPicker, change) },
+            m.error,
+            m.busy,
+            { m.connect(scope, onKey) },
+            { m.fromController(scope, requestLocalNetwork, onKey) { way = LoginWay.Manual } },
         )
     }
     controllerPicker.Dialog(HOTSPOT)

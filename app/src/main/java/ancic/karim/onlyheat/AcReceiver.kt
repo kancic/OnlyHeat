@@ -1,11 +1,10 @@
 package ancic.karim.onlyheat
 
-import ancic.karim.onlyheat.ac.coolRooms
+import ancic.karim.onlyheat.ac.AcRepository
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.russhwolf.settings.Settings
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
@@ -23,7 +22,7 @@ class AcReceiver : BroadcastReceiver(), KoinComponent {
         val done = goAsync()
         GlobalScope.launch(Dispatchers.Main) {
             try {
-                if (!coolRooms(get<Settings>(), links)) context.notifyHeat(context.getString(R.string.ac_turn_on_failed), alert = true)
+                if (!get<AcRepository>().coolRooms(links)) context.notifyHeat(context.getString(R.string.ac_turn_on_failed), alert = true)
             } finally {
                 done.finish()
             }

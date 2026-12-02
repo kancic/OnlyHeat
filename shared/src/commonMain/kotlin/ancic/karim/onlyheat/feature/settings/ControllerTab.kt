@@ -1,41 +1,27 @@
 package ancic.karim.onlyheat.feature.settings
 
-import ancic.karim.onlyheat.data.DashboardTarget
+import ancic.karim.onlyheat.ac.AcWifiAccess
+import ancic.karim.onlyheat.ac.LocalAcWifi
 import ancic.karim.onlyheat.data.FIRMWARE
-import ancic.karim.onlyheat.data.LocalApi
-import ancic.karim.onlyheat.data.ServerUnreachable
-import ancic.karim.onlyheat.data.WrongDashboardPin
 import ancic.karim.onlyheat.data.alertsEnabled
-import ancic.karim.onlyheat.data.attempt
 import ancic.karim.onlyheat.data.coldSetting
-import ancic.karim.onlyheat.data.dashboardProbeClient
-import ancic.karim.onlyheat.data.findLanDashboard
-import ancic.karim.onlyheat.data.firmwareOf
 import ancic.karim.onlyheat.data.firmwareRevision
-import ancic.karim.onlyheat.data.log
-import ancic.karim.onlyheat.data.noteFirmware
-import ancic.karim.onlyheat.data.rememberLanTarget
-import ancic.karim.onlyheat.data.resolveDashboard
-import ancic.karim.onlyheat.data.savePin
-import ancic.karim.onlyheat.data.savedLanTarget
-import ancic.karim.onlyheat.data.savedPin
 import ancic.karim.onlyheat.data.warmSetting
 import ancic.karim.onlyheat.res.*
+import ancic.karim.onlyheat.ui.AcIcon
 import ancic.karim.onlyheat.ui.BellIcon
 import ancic.karim.onlyheat.ui.ChevronRightIcon
 import ancic.karim.onlyheat.ui.DownloadIcon
 import ancic.karim.onlyheat.ui.Group
-import ancic.karim.onlyheat.ui.LanControllerPicker
+import ancic.karim.onlyheat.ui.rememberLanControllerPicker
 import ancic.karim.onlyheat.ui.LightbulbIcon
 import ancic.karim.onlyheat.ui.LocalCardShape
 import ancic.karim.onlyheat.ui.LockIcon
+import ancic.karim.onlyheat.ui.OnlyHeatTheme
 import ancic.karim.onlyheat.ui.PersonIcon
 import ancic.karim.onlyheat.ui.PinField
 import ancic.karim.onlyheat.ui.RefreshIcon
 import ancic.karim.onlyheat.ui.ScheduleIcon
-import ancic.karim.onlyheat.ac.AcWifiAccess
-import ancic.karim.onlyheat.ac.LocalAcWifi
-import ancic.karim.onlyheat.ui.AcIcon
 import ancic.karim.onlyheat.ui.Section
 import ancic.karim.onlyheat.ui.SectionHeading
 import ancic.karim.onlyheat.ui.TabInsets
@@ -44,7 +30,6 @@ import ancic.karim.onlyheat.ui.ThermostatIcon
 import ancic.karim.onlyheat.ui.WifiIcon
 import ancic.karim.onlyheat.ui.collapsing
 import ancic.karim.onlyheat.ui.collapsingBar
-import ancic.karim.onlyheat.ui.errorText
 import ancic.karim.onlyheat.ui.isDark
 import ancic.karim.onlyheat.ui.onCardTonal
 import ancic.karim.onlyheat.ui.pinComplete
@@ -54,7 +39,6 @@ import ancic.karim.onlyheat.ui.springIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.input.then
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -62,96 +46,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.russhwolf.settings.Settings
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
-private data class PinPrompt(
-    val target: DashboardTarget? = null,
-    val restartAfterSave: Boolean = false,
-    val onSaved: () -> Unit = {},
-)
-
 /** Settings tab: the controller (cloud check and its local dashboard), then app settings and the account. */
 @Composable
-fun ControllerTab(
-    device: String?, host: String, requestLocalNetwork: suspend () -> Boolean,
+internal fun ControllerTab(
+    m: ControllerViewModel, device: String?, host: String, requestLocalNetwork: suspend () -> Boolean,
     hasLocalNetwork: () -> Boolean?, // without asking; null when the platform can't tell
-    cloudStatus: suspend () -> Throwable?, // null when the cloud can reach the controller right now
     snackbar: SnackbarHostState, backgroundAlerts: ((Boolean) -> Unit)?, onRestarted: () -> Unit,
     onLogout: () -> Unit, openSchedule: () -> Unit,
 ) {
     val settings = koinInject<Settings>()
     val acWifi = LocalAcWifi.current
-    var pin by remember { mutableStateOf(savedPin(settings)) }
-    var pinPrompt by remember { mutableStateOf<PinPrompt?>(null) }
+    val controllerPicker = rememberLanControllerPicker()
+    m.host = host
+    LaunchedEffect(Unit) { m.syncController() }
+    val ui = LocalUi(requestLocalNetwork, controllerPicker) { snackbar.showSnackbar(it) }
     var confirmRestart by remember { mutableStateOf(false) }
-    var restarting by remember { mutableStateOf(false) }
-    val controllerPicker = remember { LanControllerPicker(settings) }
-    var savedController by remember { mutableStateOf(settings.savedLanTarget()?.name) }
-    var choosing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val firmware = remember(firmwareRevision) { settings.getStringOrNull(FIRMWARE) }
-
-    /** Stages the verified controller for PIN entry. null: the user cancelled discovery. */
-    suspend fun chooseController(onSaved: () -> Unit = {}, onEditPin: (() -> Unit)? = null): Boolean? {
-        choosing = true
-        return try {
-            if (!requestLocalNetwork()) {
-                if (onEditPin != null) onEditPin()
-                else snackbar.showSnackbar(getString(Res.string.local_permission_denied))
-                null
-            } else {
-                attempt { controllerPicker.find(host, change = true, save = false, onEditPin = onEditPin) }.fold(
-                    { target -> target?.let { pinPrompt = PinPrompt(it, onSaved = onSaved); true } },
-                    { false },
-                )
-            }
-        } finally {
-            choosing = false
-        }
-    }
-
-    val localAccessBusy = choosing || restarting || pinPrompt != null
-
-    fun restart() {
-        val p = pin ?: run {
-            // The controller first, then its PIN.
-            restarting = true
-            scope.launch {
-                try {
-                    if (!requestLocalNetwork()) snackbar.showSnackbar(getString(Res.string.local_permission_denied))
-                    else attempt { controllerPicker.find(host, save = false) }
-                        .onSuccess { if (it != null) pinPrompt = PinPrompt(it, restartAfterSave = true) }
-                        .onFailure { snackbar.showSnackbar(errorText(it)) }
-                } finally {
-                    restarting = false
-                }
-            }
-            return
-        }
-        restarting = true
-        scope.launch {
-            try {
-                if (!requestLocalNetwork()) {
-                    snackbar.showSnackbar(getString(Res.string.local_permission_denied)); return@launch
-                }
-                val back = LocalApi(host, p, settings) { controllerPicker.ask() }.rebootAndWait { cloudStatus() == null }
-                if (back) onRestarted()
-                snackbar.showSnackbar(getString(if (back) Res.string.restart_done else Res.string.restart_timeout))
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                if (e is WrongDashboardPin) { savePin(settings, null); pin = null }
-                snackbar.showSnackbar(errorText(e))
-            } finally {
-                restarting = false
-            }
-        }
-    }
+    fun restart() { scope.launch { m.restart(ui, onRestarted) } }
 
     val scroll = collapsingBar()
     Scaffold(
@@ -173,11 +93,7 @@ fun ControllerTab(
 
             Group {
             item("diagnostics") {
-            DiagnosticsCard(
-                Modifier.springIn(0), host, settings, { chooseController(it) }, requestLocalNetwork, cloudStatus, localAccessBusy,
-            ) {
-                confirmRestart = true
-            }
+            DiagnosticsCard(Modifier.springIn(0), m, ui) { confirmRestart = true }
             }
 
             item("schedule") {
@@ -192,40 +108,38 @@ fun ControllerTab(
             Section(
                 stringResource(Res.string.local_access_title),
                 listOfNotNull(
-                    savedController ?: stringResource(Res.string.pin_not_set),
+                    m.savedController ?: stringResource(Res.string.pin_not_set),
                     firmware?.let { stringResource(Res.string.firmware_version, it) },
                     stringResource(Res.string.dashboard_pin) + ": " +
-                        stringResource(if (pin != null) Res.string.pin_saved else Res.string.pin_not_set),
+                        stringResource(if (m.pin != null) Res.string.pin_saved else Res.string.pin_not_set),
                 ).joinToString("\n"),
                 LockIcon, MaterialShapes.Cookie6Sided, accent = 2,
                 modifier = Modifier.springIn(2),
             ) {
                 FilledTonalButton({
                     scope.launch {
-                        val editPin: (() -> Unit)? = if (savedController != null || pin != null) {
-                            { pinPrompt = PinPrompt() }
+                        val editPin: (() -> Unit)? = if (m.savedController != null || m.pin != null) {
+                            { m.pinPrompt = PinPrompt() }
                         } else null
-                        if (chooseController(onEditPin = editPin) == false) {
+                        if (m.chooseController(ui, onEditPin = editPin) == false) {
                             snackbar.showSnackbar(getString(Res.string.schedule_unreachable))
                         }
                     }
-                }, enabled = !localAccessBusy, shapes = ButtonDefaults.shapes(), colors = onCardTonal()) {
+                }, enabled = !m.localAccessBusy, shapes = ButtonDefaults.shapes(), colors = onCardTonal()) {
                     Text(stringResource(Res.string.change))
                 }
             }
             }
 
-            val p = pin
             // Hides itself while unknown, so it must never be the block's first or last card.
-            if (p != null && savedController != null) item(listOf(savedController, p)) {
-                AutoUpdateCard(Modifier.springIn(3), host, p, settings, snackbar, requestLocalNetwork, hasLocalNetwork,
-                    wrongPin = { savePin(settings, null); pin = null }) { controllerPicker.ask() }
+            if (m.pin != null && m.savedController != null) item(listOf(m.savedController, m.pin)) {
+                AutoUpdateCard(Modifier.springIn(3), m, ui, hasLocalNetwork)
             }
 
             item("restart") {
             Section(stringResource(Res.string.restart_card_title), stringResource(Res.string.restart_card_desc), RefreshIcon,
                 MaterialShapes.Cookie4Sided, accent = 1, modifier = Modifier.springIn(4)) {
-                FilledTonalButton({ confirmRestart = true }, enabled = !localAccessBusy, shapes = ButtonDefaults.shapes(), colors = onCardTonal()) {
+                FilledTonalButton({ confirmRestart = true }, enabled = !m.localAccessBusy, shapes = ButtonDefaults.shapes(), colors = onCardTonal()) {
                     Text(stringResource(Res.string.restart))
                 }
             }
@@ -272,25 +186,18 @@ fun ControllerTab(
         },
         dismissButton = { TextButton({ confirmRestart = false }) { Text(stringResource(Res.string.cancel)) } },
     )
-    if (restarting && !controllerPicker.isOpen) AlertDialog(
+    if (m.restarting && !controllerPicker.isOpen) AlertDialog(
         onDismissRequest = {}, // not dismissable: wait for the controller to come back
         confirmButton = {},
         icon = { LoadingIndicator() },
         title = { Text(stringResource(Res.string.restarting)) },
         text = { Text(stringResource(Res.string.restarting_hint)) },
     )
-    pinPrompt?.let { prompt ->
+    m.pinPrompt?.let { prompt ->
         PinDialog(
-            onDismiss = { pinPrompt = null },
+            onDismiss = { m.pinPrompt = null },
             onPin = {
-                prompt.target?.let { target ->
-                    settings.rememberLanTarget(target, host)
-                    savedController = settings.savedLanTarget()?.name
-                }
-                savePin(settings, it)
-                pin = it
-                pinPrompt = null
-                prompt.onSaved()
+                m.enterPin(prompt, it)
                 if (prompt.restartAfterSave) restart()
             },
         )
@@ -351,51 +258,16 @@ private fun LimitsCard(modifier: Modifier, settings: Settings, alerts: Boolean) 
 }
 
 /** The controller's own "install new versions automatically at night". Read on opening (it logs in, which also
- *  notes the firmware); hidden while unknown or on firmware without the setting. The cache is per controller
- *  (callers key the card by it), since another controller's value would be wrong. */
+ *  notes the firmware); hidden while unknown or on firmware without the setting. Callers key the card by the
+ *  controller and PIN, so it reads again when either changes. */
 @Composable
-private fun AutoUpdateCard(
-    modifier: Modifier, host: String, pin: String, settings: Settings, snackbar: SnackbarHostState,
-    requestLocalNetwork: suspend () -> Boolean, hasLocalNetwork: () -> Boolean?, wrongPin: () -> Unit, ask: suspend () -> DashboardTarget?,
-) {
-    val cacheKey = "controllerAutoUpdate." + settings.savedLanTarget()?.name
-    var on by remember { mutableStateOf(if (settings.hasKey(cacheKey)) settings.getBoolean(cacheKey, true) else null) }
-    var busy by remember { mutableStateOf(false) }
-    var touched by remember { mutableStateOf(false) } // flipped here: a read that started earlier is stale
+private fun AutoUpdateCard(modifier: Modifier, m: ControllerViewModel, ui: LocalUi, hasLocalNetwork: () -> Boolean?) {
     val scope = rememberCoroutineScope()
-    suspend fun failed(e: Throwable) {
-        if (e is WrongDashboardPin) wrongPin()
-        snackbar.showSnackbar(errorText(e))
-    }
-    LaunchedEffect(Unit) {
-        // Opening the tab must not ask for anything: no permission dialog, no controller picker.
-        if (hasLocalNetwork() != true) return@LaunchedEffect
-        attempt { LocalApi(host, pin, settings) { null }.autoUpdate() }.onSuccess { value ->
-            if (touched) return@onSuccess
-            on = value
-            if (value == null) settings.remove(cacheKey) else settings.putBoolean(cacheKey, value)
-        }.onFailure { if (it is WrongDashboardPin) failed(it) } // unreachable: keep the last known value quietly
-    }
-    val value = on ?: return
+    LaunchedEffect(Unit) { m.readAutoUpdate(hasLocalNetwork, ui.show) }
+    val value = m.autoUpdate ?: return
     Section(stringResource(Res.string.auto_update_title), stringResource(Res.string.auto_update_desc), DownloadIcon,
         MaterialShapes.Sunny, modifier = modifier) {
-        Switch(value, { wanted ->
-            touched = true
-            busy = true
-            on = wanted
-            scope.launch {
-                try {
-                    if (!requestLocalNetwork()) {
-                        on = !wanted; snackbar.showSnackbar(getString(Res.string.local_permission_denied)); return@launch
-                    }
-                    attempt { LocalApi(host, pin, settings, ask).setAutoUpdate(wanted) }
-                        .onSuccess { settings.putBoolean(cacheKey, wanted) }
-                        .onFailure { on = !wanted; failed(it) }
-                } finally {
-                    busy = false
-                }
-            }
-        }, enabled = !busy)
+        Switch(value, { scope.launch { m.setAutoUpdate(ui, it) } }, enabled = !m.autoUpdateBusy)
     }
 }
 
@@ -417,56 +289,17 @@ private fun PinDialog(onDismiss: () -> Unit, onPin: (String) -> Unit) {
     )
 }
 
-private enum class Link { Unknown, Ok, Unverified, Down, NoInternet }
 @Composable
 private fun DiagnosticsCard(
-    modifier: Modifier, host: String, settings: Settings, chooseController: suspend (() -> Unit) -> Boolean?,
-    requestLocalNetwork: suspend () -> Boolean, cloudStatus: suspend () -> Throwable?,
-    localAccessBusy: Boolean, onRestart: () -> Unit,
+    modifier: Modifier, m: ControllerViewModel, ui: LocalUi, onRestart: () -> Unit,
 ) {
-    var cloud by remember { mutableStateOf(Link.Unknown) }
-    var local by remember { mutableStateOf(Link.Unknown) }
-    var running by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-
-    fun check() {
-        running = true
-        scope.launch {
-            // Different hosts, so both run at once: the cloud check alone can take ~50 s with retries.
-            coroutineScope {
-                launch {
-                    cloud = when (cloudStatus()) {
-                        null -> Link.Ok
-                        is ServerUnreachable -> Link.NoInternet // the phone cannot reach the TTO cloud at all
-                        else -> Link.Down
-                    }
-                }
-                launch {
-                    local = when {
-                        !requestLocalNetwork() -> Link.Down
-                        resolveDashboard(host, settings)?.also { (target, connection) ->
-                            dashboardProbeClient(connection).use { it.firmwareOf(target.host) }?.let { settings.noteFirmware(it) }
-                        } != null -> Link.Ok
-                        dashboardProbeClient().use { it.findLanDashboard(host) } != null -> Link.Unverified
-                        else -> Link.Down
-                    }
-                }
-            }
-            log("diagnostics: cloud=$cloud local=$local ($host)")
-            running = false
-        }
-    }
-
-    fun pickController() {
-        running = true
-        scope.launch {
-            try {
-                if (chooseController { local = Link.Ok } == false) local = Link.Down
-            } finally {
-                running = false
-            }
-        }
-    }
+    val cloud = m.cloud
+    val local = m.local
+    val running = m.checking
+    val localAccessBusy = m.localAccessBusy
+    fun check() { scope.launch { m.check(ui.requestLocalNetwork) } }
+    fun pickController() { scope.launch { m.pickController(ui) } }
 
     // Tinted only once checked: green while the cloud works (away from home the local check failing is normal),
     // red when nothing or only the local dashboard answers; an unverified dashboard is a question, not a result.
@@ -533,3 +366,14 @@ private fun LinkRow(label: String, state: Link, onClick: (() -> Unit)? = null) {
     }
 }
 
+@Preview
+@Composable
+private fun LinkRowPreview() = OnlyHeatTheme {
+    Surface {
+        Column(Modifier.padding(16.dp)) {
+            LinkRow("Cloud", Link.Ok)
+            LinkRow("Home Wi-Fi", Link.Unverified, onClick = {})
+            LinkRow("Controller", Link.Down)
+        }
+    }
+}

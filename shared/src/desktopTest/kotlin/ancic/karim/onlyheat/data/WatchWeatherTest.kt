@@ -49,42 +49,47 @@ class WatchWeatherTest {
         try {
             val settings = PreferencesSettings(node)
             savePairing(settings, Pairing("test-key", null))
-            val api = HeatApi(client)
+            val noHistory = object : ReadingDao { // checkAlerts never touches the history
+                override suspend fun insert(readings: List<Reading>) = error("unexpected history write")
+                override suspend fun averaged(roomId: String, from: Long, bucket: Long) = error("unexpected history read")
+                override suspend fun oldest() = error("unexpected history read")
+            }
+            val repo = HeatRepository(HeatApi(client), noHistory, settings)
 
-            assertEquals(emptyList(), checkAlerts(api, settings))
+            assertEquals(emptyList(), checkAlerts(repo, settings))
             roomTemp = 27
             sensorTemp = 22
-            assertEquals(emptyList(), checkAlerts(api, settings))
+            assertEquals(emptyList(), checkAlerts(repo, settings))
             assertEquals(0, weatherRequests)
 
             sensorTemp = null
-            assertEquals(1, checkAlerts(api, settings).size)
+            assertEquals(1, checkAlerts(repo, settings).size)
             assertEquals(setOf("1"), loadWatch(settings).warm)
             assertEquals(1, weatherRequests)
 
             weatherAvailable = false
-            assertEquals(emptyList(), checkAlerts(api, settings))
+            assertEquals(emptyList(), checkAlerts(repo, settings))
             weatherAvailable = true
-            assertEquals(emptyList(), checkAlerts(api, settings))
+            assertEquals(emptyList(), checkAlerts(repo, settings))
 
             val ac = LinkedAc("gree", "f4911ed454bb", "192.168.100.53", "test")
             val cooling = AcState(true, AcMode.Cool, 24, AcFan.Auto)
             settings.linkAc("test-key", "1", ac)
             sensorTemp = 31
             roomTemp = 24
-            assertEquals(emptyList(), checkAlerts(api, settings) { cooling })
+            assertEquals(emptyList(), checkAlerts(repo, settings) { cooling })
             roomTemp = 27
-            assertEquals(emptyList(), checkAlerts(api, settings) { cooling })
+            assertEquals(emptyList(), checkAlerts(repo, settings) { cooling })
             assertEquals(emptySet(), loadWatch(settings).warm)
 
-            val tip = checkAlerts(api, settings) { cooling.copy(power = false) }.single()
+            val tip = checkAlerts(repo, settings) { cooling.copy(power = false) }.single()
             assertEquals(listOf(ac.id), tip.acLinks)
-            assertEquals(emptyList(), checkAlerts(api, settings) { cooling.copy(power = false) })
+            assertEquals(emptyList(), checkAlerts(repo, settings) { cooling.copy(power = false) })
 
             roomTemp = 24
-            assertEquals(emptyList(), checkAlerts(api, settings) { cooling })
+            assertEquals(emptyList(), checkAlerts(repo, settings) { cooling })
             roomTemp = 27
-            val highTargetTip = checkAlerts(api, settings) { cooling.copy(target = 30) }.single()
+            val highTargetTip = checkAlerts(repo, settings) { cooling.copy(target = 30) }.single()
             assertEquals(listOf(ac.id), highTargetTip.acLinks)
         } finally {
             client.close()

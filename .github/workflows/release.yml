@@ -1,4 +1,4 @@
-# Push a tag like v1.2.0 → builds a signed APK and a macOS .dmg and publishes them as a GitHub release.
+# Push a tag like v1.2.0 → runs the tests, builds a signed APK and a macOS .dmg and publishes them as a GitHub release.
 # The apps check releases/latest (shared/.../data/Update.kt) and offer the update.
 name: Release
 on:
@@ -18,6 +18,8 @@ jobs:
           distribution: zulu
           java-version: 25
       - uses: gradle/actions/setup-gradle@v4
+      - name: Test
+        run: ./gradlew :shared:desktopTest :shared:compileKotlinIosSimulatorArm64
       - name: Build
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}

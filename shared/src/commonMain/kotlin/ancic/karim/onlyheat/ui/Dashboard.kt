@@ -1,15 +1,11 @@
 package ancic.karim.onlyheat.ui
 
+import ancic.karim.onlyheat.data.ControllerRepository
 import ancic.karim.onlyheat.data.ControllerUnreachable
 import ancic.karim.onlyheat.data.DashboardTarget
 import ancic.karim.onlyheat.data.attempt
-import ancic.karim.onlyheat.data.currentLanConnection
-import ancic.karim.onlyheat.data.dashboardProbeClient
-import ancic.karim.onlyheat.data.findNamedDashboards
 import ancic.karim.onlyheat.data.knownWifiName
-import ancic.karim.onlyheat.data.nameOf
 import ancic.karim.onlyheat.data.rememberLanTarget
-import ancic.karim.onlyheat.data.resolveDashboard
 import ancic.karim.onlyheat.data.savedLanTarget
 import ancic.karim.onlyheat.res.*
 import androidx.compose.foundation.layout.*
@@ -28,6 +24,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.russhwolf.settings.Settings
+import org.koin.compose.koinInject
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -68,7 +65,15 @@ internal fun PinField(
 
 internal fun pinComplete(pin: String) = pin.length == PIN_LENGTH
 
-internal class LanControllerPicker(private val settings: Settings) {
+/** One picker per screen; its [LanControllerPicker.Dialog] must be shown by that screen. */
+@Composable
+internal fun rememberLanControllerPicker(): LanControllerPicker {
+    val settings = koinInject<Settings>()
+    val controllers = koinInject<ControllerRepository>()
+    return remember { LanControllerPicker(settings, controllers) }
+}
+
+internal class LanControllerPicker(private val settings: Settings, private val controllers: ControllerRepository) {
     private data class Prompt(
         val answer: CompletableDeferred<DashboardTarget?>,
         val homeNetworkFirst: Boolean,
@@ -97,18 +102,13 @@ internal class LanControllerPicker(private val settings: Settings) {
     suspend fun find(
         hotspot: String, change: Boolean = false, save: Boolean = true, onEditPin: (() -> Unit)? = null,
     ): DashboardTarget? {
-        val found = (if (change) onHotspot(hotspot) else resolveDashboard(hotspot, settings)?.first) ?: run {
+        // On the controller's own Wi-Fi there is nothing to choose: joining it picked the controller.
+        val found = (if (change) controllers.onHotspot(hotspot) else controllers.find(hotspot)) ?: run {
             val chosen = ask(homeNetworkFirst = true, onEditPin = onEditPin) ?: return null
-            resolveDashboard(hotspot, settings, selected = chosen)?.first ?: throw ControllerUnreachable(null)
+            controllers.find(hotspot, selected = chosen) ?: throw ControllerUnreachable(null)
         }
         if (save) settings.rememberLanTarget(found, hotspot)
         return found
-    }
-
-    /** On the controller's own Wi-Fi there is nothing to choose: joining it picked the controller. */
-    private suspend fun onHotspot(hotspot: String): DashboardTarget? {
-        val name = dashboardProbeClient(currentLanConnection()).use { it.nameOf(hotspot) } ?: return null
-        return DashboardTarget(hotspot, name)
     }
 
     @Composable
@@ -125,15 +125,12 @@ internal class LanControllerPicker(private val settings: Settings) {
             discovered = emptyList()
             searching = true
             canEditPin = false
-            val connection = currentLanConnection()
-            dashboardProbeClient(connection).use { client ->
-                client.findNamedDashboards { found, wifi ->
-                    (wifi ?: settings.knownWifiName(found.name))?.let { wifiNames += found.host to it }
-                    discovered = (discovered + found.copy(connectionId = connection?.id)).sortedBy { t -> t.name }
-                }
+            controllers.discover { found, wifi ->
+                (wifi ?: settings.knownWifiName(found.name))?.let { wifiNames += found.host to it }
+                discovered = (discovered + found).sortedBy { t -> t.name }
             }
             if (onEditPin != null && discovered.none { it.name == savedName }) {
-                val saved = if (savedName != null) attempt { resolveDashboard(hotspot, settings) }.getOrNull()?.first else null
+                val saved = if (savedName != null) attempt { controllers.find(hotspot) }.getOrNull() else null
                 if (saved == null) canEditPin = true else discovered += saved
             }
             searching = false

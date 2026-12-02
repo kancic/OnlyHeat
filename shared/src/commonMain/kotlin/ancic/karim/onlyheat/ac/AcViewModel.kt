@@ -28,9 +28,10 @@ private const val AC_AWAY = "away.acPairings" // under "away.": logout clears it
 internal class AcViewModel(
     private val settings: Settings,
     private val key: String,
-    private val registerAc: suspend (LinkedAc) -> Boolean = { it.addToCloud() },
+    private val acs: AcRepository,
+    private val registerAc: suspend (LinkedAc) -> Boolean = acs::addToCloud,
 ) : ViewModel() {
-    var linked by mutableStateOf(settings.linkedAcs(key))
+    var linked by mutableStateOf(acs.linked(key))
         private set
     /** Room id -> state; null = didn't answer (away from home). No entry yet = still asking. */
     val states = mutableStateMapOf<String, AcState?>()
@@ -72,7 +73,7 @@ internal class AcViewModel(
 
     private suspend fun updateFound(force: Boolean = false) {
         val fresh = force || rescan
-        val nearby = scanAcs(fresh)
+        val nearby = acs.scan(fresh)
         if (fresh) rescan = false
         if (nearby.isNotEmpty()) lanScanSucceeded = true
         val taken = linked.values.map { it.protocol to it.mac }.toSet()
@@ -121,7 +122,7 @@ internal class AcViewModel(
      *  Returns true if registration failed. */
     suspend fun refresh(
         canScan: Boolean?, scanWifi: Boolean = false, forceScan: Boolean = false,
-        read: suspend (LinkedAc) -> AcState = { it.status() },
+        read: suspend (LinkedAc) -> AcState = acs::status,
     ): Boolean {
         val onLan = mutableListOf<LinkedAc>() // answered at home: their keys are the modules' current ones
         reading.withLock { coroutineScope {
@@ -132,14 +133,14 @@ internal class AcViewModel(
                 if (id in awayRooms || pending[id]?.isActive == true) return@forEach
                 launch {
                     val state = attempt {
-                        settings.withAc(key, id, ac.id) { unit -> read(unit).also { if (!unit.viaCloud) onLan += unit } }
+                        acs.withAc(key, id, ac.id) { unit -> read(unit).also { if (!unit.viaCloud) onLan += unit } }
                     }.getOrNull()
                     if (revisions[id] == revision) states[id] = state
                 }
             }
         } }
-        linked = settings.linkedAcs(key) // an address may have moved, or a reset AC was paired again (withAc)
-        cloudUser = greeAccount(settings)?.user // a refused token signs out
+        linked = acs.linked(key) // an address may have moved, or a reset AC was paired again (withAc)
+        cloudUser = acs.cloudAccount()?.user // a refused token signs out
         // Missing from the account or under an old key (a reset, wherever it was paired again): register it. A failure
         // retries next refresh. ponytail: every refresh while it fails; back off if Gree ever minds.
         return cloudUser != null && addToCloud(onLan, reportFailure = false)
@@ -155,7 +156,7 @@ internal class AcViewModel(
         binding = true
         try {
             // A module that just joined the home Wi-Fi can skip a few seconds of replies: ask it again.
-            val bound = attempt { ac.bind() }.let { if (it.isFailure && ac.mac in wifiSent) attempt { ac.bind() } else it }.getOrElse {
+            val bound = attempt { acs.bind(ac) }.let { if (it.isFailure && ac.mac in wifiSent) attempt { acs.bind(ac) } else it }.getOrElse {
                 log("AC bind to ${ac.mac} at ${ac.host} failed", it)
                 updateFound(force = true)
                 launch { snackbar?.showSnackbar(getString(Res.string.ac_bind_failed)) }
@@ -164,11 +165,11 @@ internal class AcViewModel(
             if (savedAuthKey(settings) == key) {
                 linked[roomId]?.let { old -> found += old.asFound() } // replaced: offer it again
                 invalidate(roomId)
-                settings.linkAc(key, roomId, bound)
-                linked = settings.linkedAcs(key)
+                acs.link(key, roomId, bound)
+                linked = acs.linked(key)
                 found = found.filterNot { it.protocol == bound.protocol && it.mac == bound.mac }
                 val revision = revisions[roomId]
-                val state = attempt { bound.status() }.getOrNull()
+                val state = attempt { acs.status(bound) }.getOrNull()
                 if (revisions[roomId] == revision) states[roomId] = state
                 // Put it on the brand's account too, as its own app would have; a reset AC has a new key the account lacks.
                 if (cloudUser != null) launch { addToCloud(listOf(bound), reportFailure = true) }
@@ -183,7 +184,7 @@ internal class AcViewModel(
         if (binding) return@launch
         binding = true
         val sent = try {
-            attempt { ac.joinWifi(ssid, password) }.onFailure { log("AC Wi-Fi setup failed", it) }.isSuccess
+            attempt { acs.joinWifi(ac, ssid, password) }.onFailure { log("AC Wi-Fi setup failed", it) }.isSuccess
         } finally {
             binding = false
         }
@@ -197,7 +198,7 @@ internal class AcViewModel(
     }
 
     /** The Gree+ / EWPE Smart account that reaches the ACs away from home; null when signed out (or on iOS). */
-    var cloudUser by mutableStateOf(greeAccount(settings)?.user)
+    var cloudUser by mutableStateOf(acs.cloudAccount()?.user)
         private set
     var signingIn by mutableStateOf(false)
         private set
@@ -207,30 +208,30 @@ internal class AcViewModel(
         if (signingIn) return@launch
         signingIn = true
         val ok = try {
-            attempt { greeSignIn(settings, user.trim(), password) }.onFailure { log("Gree sign-in failed", it) }.isSuccess
+            attempt { acs.cloudSignIn(user.trim(), password) }.onFailure { log("Gree sign-in failed", it) }.isSuccess
         } finally {
             signingIn = false
         }
-        cloudUser = greeAccount(settings)?.user
+        cloudUser = acs.cloudAccount()?.user
         if (!ok) {
             snackbar?.showSnackbar(getString(Res.string.ac_cloud_failed))
             return@launch
         }
         // Refresh registers units that answer at home. Membership alone cannot tell whether a key update failed.
         val registrationFailed = refresh(canScan = false)
-        if (cloudUser != null && (registrationFailed || linked.values.any { !it.remote() })) {
+        if (cloudUser != null && (registrationFailed || linked.values.any { !acs.remote(it) })) {
             snackbar?.showSnackbar(getString(Res.string.ac_cloud_add_failed))
         }
     }
 
     private val adding = mutableMapOf<Pair<String?, String>, CompletableDeferred<Boolean>>()
 
-    /** Puts [acs] on the signed-in account under their keys where it lacks them; says when that's done. */
-    private suspend fun addToCloud(acs: Collection<LinkedAc>, reportFailure: Boolean): Boolean {
+    /** Puts [units] on the signed-in account under their keys where it lacks them; says when that's done. */
+    private suspend fun addToCloud(units: Collection<LinkedAc>, reportFailure: Boolean): Boolean {
         var added = 0
         var failed = false
-        for (ac in acs) {
-            val account = greeAccount(settings) ?: break
+        for (ac in units) {
+            val account = acs.cloudAccount() ?: break
             val registration = account.sessionId to ac.mac.lowercase()
             val inFlight = adding[registration]
             if (inFlight != null) {
@@ -257,7 +258,7 @@ internal class AcViewModel(
     }
 
     fun cloudSignOut() {
-        greeSignOut(settings)
+        acs.cloudSignOut()
         cloudUser = null
     }
 
@@ -269,8 +270,8 @@ internal class AcViewModel(
     fun unlink(roomId: String) {
         val ac = linked[roomId] ?: return
         invalidate(roomId)
-        settings.linkAc(key, roomId, null)
-        linked = settings.linkedAcs(key)
+        acs.link(key, roomId, null)
+        linked = acs.linked(key)
         found = listOf(ac.asFound()) + found // offer it again right away, first
     }
 
@@ -294,9 +295,9 @@ internal class AcViewModel(
     /** Runs in the floor's write scope so the commands can finish after the activity closes. */
     suspend fun setAway(
         away: Boolean,
-        read: suspend (LinkedAc) -> AcState = { it.status() },
+        read: suspend (LinkedAc) -> AcState = acs::status,
         write: suspend (LinkedAc, AcChange, () -> Boolean) -> AcState? = { unit, change, current ->
-            unit.apply(change, current)
+            acs.apply(unit, change, current)
         },
     ): Set<String> {
         if (savedAuthKey(settings) != key) return emptySet()
@@ -308,7 +309,7 @@ internal class AcViewModel(
         }
         val failed = mutableSetOf<String>()
         coroutineScope {
-            for ((room, ac) in settings.linkedAcs(key)) {
+            for ((room, ac) in acs.linked(key)) {
                 if (!away && ac.id !in saved) continue
                 awayRooms += room
                 launch {
@@ -316,15 +317,15 @@ internal class AcViewModel(
                         pending[room]?.join()
                         bump(room)
                         val result = attempt {
-                            settings.withAc(key, room, ac.id) { unit ->
+                            acs.withAc(key, room, ac.id) { unit ->
                                 val before = read(unit)
                                 val change = AcChange(power = !away)
                                 if (before.power == !away) before to false
-                                else (write(unit, change) { settings.linkedAc(key, room) == unit }
+                                else (write(unit, change) { acs.linked(key, room) == unit }
                                     ?: change.on(before)) to true
                             }
                         }
-                        if (settings.linkedAc(key, room)?.id != ac.id) return@launch
+                        if (acs.linked(key, room)?.id != ac.id) return@launch
                         result.onSuccess { (state, changed) ->
                             states[room] = state
                             if (away && changed) {
@@ -344,7 +345,7 @@ internal class AcViewModel(
         }
         // shortcut: return tries once, revisit if the UI offers an explicit retry for unreachable units.
         if (!away && savedAuthKey(settings) == key) settings.remove(AC_AWAY)
-        linked = settings.linkedAcs(key)
+        linked = acs.linked(key)
         return failed
     }
 
@@ -367,15 +368,15 @@ internal class AcViewModel(
                 val requested = queued.remove(roomId) ?: break
                 val change = confirmed?.let { it.changeTo(requested.on(it)) } ?: requested
                 confirmed = attempt {
-                    settings.withAc(key, roomId, ac.id) { unit ->
-                        unit.apply(change) { settings.linkedAc(key, roomId) == unit }
-                            ?: confirmed?.let(change::on) ?: unit.status()
+                    acs.withAc(key, roomId, ac.id) { unit ->
+                        acs.apply(unit, change) { acs.linked(key, roomId) == unit }
+                            ?: confirmed?.let(change::on) ?: acs.status(unit)
                     }
                 }.getOrElse {
                     log("AC change failed", it)
                     viewModelScope.launch { snackbar?.showSnackbar(getString(Res.string.ac_failed)) }
                     if (it is AcUnreachable) it.actual
-                    else attempt { settings.withAc(key, roomId, ac.id) { unit -> unit.status() } }.getOrNull()
+                    else attempt { acs.withAc(key, roomId, ac.id, acs::status) }.getOrNull()
                 }
                 if (revisions[roomId] == revision) states[roomId] = confirmed
             }

@@ -1,7 +1,6 @@
 package ancic.karim.onlyheat
 
-import ancic.karim.onlyheat.data.HeatApi
-import ancic.karim.onlyheat.data.ReadingDao
+import ancic.karim.onlyheat.data.HeatRepository
 import ancic.karim.onlyheat.data.alertsEnabled
 import ancic.karim.onlyheat.data.attempt
 import ancic.karim.onlyheat.data.checkAlerts
@@ -9,7 +8,6 @@ import ancic.karim.onlyheat.data.checkUpdate
 import ancic.karim.onlyheat.data.endExpiredBoosts
 import ancic.karim.onlyheat.data.markFirmwareNotified
 import ancic.karim.onlyheat.data.savedAuthKey
-import ancic.karim.onlyheat.data.syncHistory
 import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -29,21 +27,20 @@ import java.util.concurrent.TimeUnit
 
 /** Ends due boosts and, when enabled, checks for alerts. Runs periodically and at each boost's end. */
 class HeatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params), KoinComponent {
-    private val api: HeatApi by inject()
-    private val history: ReadingDao by inject()
+    private val repo: HeatRepository by inject()
     private val settings: Settings by inject()
 
     override suspend fun doWork(): Result {
         val key = savedAuthKey(settings)
         key?.let {
-            attempt { syncHistory(api, history, it, settings) } // no-op unless 6 h have passed
+            attempt { repo.syncHistory(it) } // no-op unless 6 h have passed
                 .onFailure { android.util.Log.w("OnlyHeat", "history sync failed", it) }
         }
-        if (alertsEnabled(settings)) checkAlerts(api, settings).forEach {
+        if (alertsEnabled(settings)) checkAlerts(repo, settings).forEach {
             val posted = applicationContext.notifyHeat(it.text, alert = true, acLinks = it.acLinks)
             if (posted) it.firmware?.let { v -> markFirmwareNotified(settings, v) }
         }
-        val boostsDone = attempt { endExpiredBoosts(api, savedAuthKey(settings), settings) }
+        val boostsDone = attempt { endExpiredBoosts(repo, savedAuthKey(settings), settings) }
             .onFailure { android.util.Log.w("OnlyHeat", "ending boosts failed", it) }.isSuccess
         updateQuietly()
         refreshWidgets(applicationContext)

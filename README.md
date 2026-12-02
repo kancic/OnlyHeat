@@ -1,5 +1,7 @@
 # OnlyHeat
 
+[![Release](https://github.com/kancic/OnlyHeat/actions/workflows/release.yml/badge.svg)](https://github.com/kancic/OnlyHeat/actions/workflows/release.yml)
+
 An unofficial client for **TTO Thermotechnik "TTO Advance"** underfloor heating controllers, built with Kotlin
 Multiplatform and Compose Multiplatform for Android, iOS and macOS/desktop.
 
@@ -18,6 +20,32 @@ network via the controller's local dashboard, so it keeps working when the cloud
 - Home-screen widget (Android), notices when the controller's firmware updates
 - English and Croatian
 
+## Architecture
+
+All app code, UI included, is shared Kotlin in `shared/commonMain`; the platform folders only add what a platform
+does differently (Wi-Fi scanning, local network discovery, storage, AES).
+
+```
+Compose screens  ──▶  ViewModels  ──▶  Repositories  ──▶  HeatApi        TTO cloud (HTTPS)
+(feature/, ui/)       state, logic     (data/, ac/)       LocalApi       controller's own dashboard (LAN, HTML)
+                                                          Gree           AC over UDP/7000 (AES)
+                                                          GreeCloud      Gree+ account (HTTPS + MQTT)
+```
+
+- **UI → ViewModel → Repository.** Screens render state and forward events. ViewModels hold screen state across
+  configuration changes and talk only to repositories (`HeatRepository`, `ControllerRepository`, `AcRepository`),
+  which own the API clients. [Koin](https://insert-koin.io) wires it together ([`Di.kt`](shared/src/commonMain/kotlin/ancic/karim/onlyheat/Di.kt)),
+  and a test checks that every binding resolves.
+- **Two ways to the controller.** The cloud is the default; the local dashboard is found on the Wi-Fi (the saved
+  address, the controller's hotspot, or a scan of the subnet) and used for what the cloud can't do (schedule,
+  restart, firmware auto-update). Its HTML is scraped, so each firmware version's markup is documented in `docs/`
+  and pinned by tests built from real captures.
+- **Gree ACs** are controlled directly over UDP, with the protocol's AES encryption reimplemented per platform
+  (`jvmCommonMain` for Android and desktop, CommonCrypto on iOS). One shared socket serves all requests.
+- **Background work** (Android): a WorkManager job checks rooms and sends alerts, and the home-screen widget is
+  built with Glance. Week and month history is kept in a Room database on the device, filled from the cloud's readings.
+- **Coroutines throughout.** A small `attempt {}` helper is `runCatching` that never swallows cancellation.
+
 ## Building
 
 Requires JDK 17+ and Android Studio (or just Gradle for Android and desktop).
@@ -31,7 +59,7 @@ Requires JDK 17+ and Android Studio (or just Gradle for Android and desktop).
 
 ## Releasing
 
-Push a tag (`git tag v1.2.0 && git push origin v1.2.0`). [`release.yml`](.github/workflows/release.yml) builds a
+Push a tag (`git tag v1.2.0 && git push origin v1.2.0`). [`release.yml`](.github/workflows/release.yml) runs the tests, builds a
 signed APK and a `.dmg` and publishes a GitHub release. Release builds check for it on launch (Android also in the
 background worker) and offer to install it; Android 12+ updates without asking after the first self-install.
 Signing needs the `KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` secrets; locally, `onlyheat.keystore` and

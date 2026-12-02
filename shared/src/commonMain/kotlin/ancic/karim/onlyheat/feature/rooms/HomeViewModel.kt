@@ -2,10 +2,10 @@ package ancic.karim.onlyheat.feature.rooms
 
 import ancic.karim.onlyheat.data.AuthExpired
 import ancic.karim.onlyheat.data.Boost
-import ancic.karim.onlyheat.data.HeatApi
+import ancic.karim.onlyheat.data.HeatRepository
+import ancic.karim.onlyheat.data.SETTLE
 import ancic.karim.onlyheat.data.Home
 import ancic.karim.onlyheat.data.OperationNotice
-import ancic.karim.onlyheat.data.ReadingDao
 import ancic.karim.onlyheat.data.Room
 import ancic.karim.onlyheat.data.Update
 import ancic.karim.onlyheat.data.WINDOW_MAX_GAP
@@ -33,7 +33,6 @@ import ancic.karim.onlyheat.data.saveAway
 import ancic.karim.onlyheat.data.saveOperationNotice
 import ancic.karim.onlyheat.data.saveWriteNotice
 import ancic.karim.onlyheat.data.savedAuthKey
-import ancic.karim.onlyheat.data.syncHistory
 import ancic.karim.onlyheat.data.warmSetting
 import ancic.karim.onlyheat.res.*
 import ancic.karim.onlyheat.ui.MAX_T
@@ -70,8 +69,7 @@ import kotlin.time.TimeSource
  * on every composition instead of the model keeping the first activity's.
  */
 internal class HomeViewModel(
-    private val api: HeatApi,
-    private val history: ReadingDao,
+    private val repo: HeatRepository,
     private val key: String,
     private val settings: Settings,
     private val weatherClock: TimeSource = TimeSource.Monotonic,
@@ -174,7 +172,7 @@ internal class HomeViewModel(
         warmAbove = warmSetting(settings)
         writeNotices = loadWriteNotices(settings) // the widget may have added some
         operationNotices = loadOperationNotices(settings)
-        val result = attempt { api.home(key) }
+        val result = attempt { repo.home(key) }
         coroutineContext.ensureActive()
         if (!sessionActive()) return null
         val fresh = result.getOrElse {
@@ -210,7 +208,7 @@ internal class HomeViewModel(
 
     /** True when there is nothing left to retry: restored, or logged out. */
     private suspend fun restoreExpiredBoosts(): Boolean = restoreLock.withLock {
-        val result = attempt { endExpiredBoosts(api, key, settings) }
+        val result = attempt { endExpiredBoosts(repo, key, settings) }
         boosts = loadBoosts(settings)
         val expired = result.exceptionOrNull() is AuthExpired
         if (expired) onLoggedOut()
@@ -232,7 +230,7 @@ internal class HomeViewModel(
         // Give the initial screen loads time to finish on the slow controller.
         delay(30.seconds)
         while (true) {
-            val result = attempt { syncHistory(api, history, key, settings) }
+            val result = attempt { repo.syncHistory(key) }
             delay(if (result.isSuccess) 6.hours else 1.hours)
         }
     }
@@ -242,7 +240,7 @@ internal class HomeViewModel(
         val recent = weatherAt?.elapsedNow()?.let { it < 15.minutes } == true
         if (!force && recent) return@withLock
         if (!recent) weather = null
-        weather = attempt { api.weather(key) }
+        weather = attempt { repo.weather(key) }
             .onFailure { log("weather failed", it) }
             .getOrNull()
         weatherAt = weatherClock.markNow()
@@ -271,13 +269,13 @@ internal class HomeViewModel(
         val heated = h.rooms.filter { saved[it.id] != null } // rooms that are off stay off
         val lowered = mutableListOf<Room>()
         try {
-            heated.forEach { api.setTemp(key, it.id, target); lowered += it }
+            heated.forEach { repo.setTemp(key, it.id, target); lowered += it }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             // Don't leave it half away: undo what was lowered, so Away shows again and can simply be retried.
             attempt {
                 lowered.forEach {
-                    api.setTemp(
+                    repo.setTemp(
                         key,
                         it.id,
                         saved[it.id]
@@ -292,7 +290,7 @@ internal class HomeViewModel(
         }
         operationNotice(OperationNotice.AcOn, null)
         reportAwayAc(updateAc(), h, goingAway = true)
-        delay(4000) // read back, like single rooms
+        delay(SETTLE) // read back, like single rooms
         val fresh = load()
         if (!sessionActive()) return@launch
         val kept = fresh?.rooms.orEmpty()
@@ -312,7 +310,7 @@ internal class HomeViewModel(
         awayBusy = true
         operationNotice(OperationNotice.BackFailed, null)
         try {
-            saved.forEach { (id, t) -> if (t != null) api.setTemp(key, id, t) }
+            saved.forEach { (id, t) -> if (t != null) repo.setTemp(key, id, t) }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             operationNotice(OperationNotice.BackFailed, errorText(e))
@@ -321,7 +319,7 @@ internal class HomeViewModel(
             return@launch
         }
         reportAwayAc(updateAc(), home, goingAway = false)
-        delay(4000) // read back, like goAway
+        delay(SETTLE) // read back, like goAway
         val fresh = load()
         if (!sessionActive()) return@launch
         val kept = fresh?.rooms.orEmpty().filter { r -> saved[r.id]?.let { it != r.target } == true }
@@ -396,9 +394,7 @@ internal class HomeViewModel(
             try {
                 delay(700) // wait for the user to stop tapping
                 if (!sessionActive()) return@launch
-                val result = attempt { api.setTemp(key, room.id, target) }
-                // The server says OK even when the controller ignores the value, so read it back.
-                if (result.isSuccess) delay(4000)
+                val result = attempt { repo.setTempAndSettle(key, room.id, target) }
                 val kept = load(readBackRoom = room.id)?.rooms?.find { it.id == room.id }
                 val failure = result.exceptionOrNull()
                 val text = when {
@@ -424,12 +420,12 @@ internal class HomeViewModel(
         val previousWarnings = loadWriteNotices(settings)
         operationNotice(OperationNotice.AllFailed, null)
         settings.putDouble("allTarget", t)
-        val result = attempt { api.setAll(key, t) }
+        val result = attempt { repo.setAll(key, t) }
         val failure = result.exceptionOrNull()
         if (failure != null) {
             val text = errorText(failure)
             if (revision == allRevision) operationNotice(OperationNotice.AllFailed, text)
-        } else delay(4000) // give the controller time to apply the bulk set before clearing warnings
+        } else delay(SETTLE) // give the controller time to apply the bulk set before clearing warnings
         val fresh = load()
         if (!sessionActive() || revision != allRevision || failure != null) return@launch
         val warnings = loadWriteNotices(settings)

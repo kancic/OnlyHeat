@@ -1,6 +1,6 @@
 package ancic.karim.onlyheat
 
-import ancic.karim.onlyheat.data.HeatApi
+import ancic.karim.onlyheat.data.HeatRepository
 import ancic.karim.onlyheat.data.Home
 import ancic.karim.onlyheat.data.Room
 import ancic.karim.onlyheat.data.attempt
@@ -70,7 +70,7 @@ import org.koin.mp.KoinPlatform
 
 
 // Glance builds receivers and callbacks itself, so they look up the shared instances.
-private val api: HeatApi get() = KoinPlatform.getKoin().get()
+private val repo: HeatRepository get() = KoinPlatform.getKoin().get()
 
 /** Bumped to make the widget fetch fresh room data. */
 private val Version = longPreferencesKey("version")
@@ -112,7 +112,7 @@ private class WidgetState(val key: String?, val home: Home?)
 
 private suspend fun fetch(): WidgetState {
     val key = savedAuthKey(KoinPlatform.getKoin().get()) ?: return WidgetState(null, null)
-    val home = attempt { api.home(key) }
+    val home = attempt { repo.home(key) }
         .onFailure { android.util.Log.w("OnlyHeat", "widget refresh failed", it) }
         .getOrNull()
     return WidgetState(key, home)
@@ -306,10 +306,9 @@ class StepTarget : ActionCallback {
                 context.notifyHeat(text)
             }
             try {
-                api.setTemp(key, roomId, target)
-                delay(4_000) // the server says OK even when the controller ignores the value
+                repo.setTempAndSettle(key, roomId, target)
                 if (!stillOurs()) return@withContext
-                val kept = api.home(key).rooms.find { it.id == roomId }
+                val kept = repo.home(key).rooms.find { it.id == roomId }
                 if (kept != null && kept.target != target) report(keptMessage(kept))
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e

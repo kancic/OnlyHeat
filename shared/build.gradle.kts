@@ -41,6 +41,7 @@ kotlin {
             implementation(libs.navigationevent.compose)
             api(libs.compose.material3) // ColorScheme is in App()'s signature
             implementation(libs.compose.resources)
+            implementation(libs.compose.ui.tooling.preview)
             implementation(libs.ktor.client.core)
             implementation(libs.ktor.client.logging)
             implementation(libs.ktor.network)
@@ -68,6 +69,7 @@ kotlin {
 }
 
 dependencies {
+    "androidRuntimeClasspath"(libs.compose.ui.tooling)
     listOf("kspAndroid", "kspDesktop", "kspIosArm64", "kspIosSimulatorArm64").forEach { add(it, libs.room3.compiler) }
 }
 

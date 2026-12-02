@@ -7,7 +7,6 @@ import ancic.karim.onlyheat.ac.AcWifiAccess
 import ancic.karim.onlyheat.ac.LocalAcWifi
 import ancic.karim.onlyheat.ac.fighting
 import ancic.karim.onlyheat.data.HOTSPOT
-import ancic.karim.onlyheat.data.HeatApi
 import ancic.karim.onlyheat.data.Update
 import ancic.karim.onlyheat.data.checkUpdate
 import ancic.karim.onlyheat.data.attempt
@@ -16,6 +15,7 @@ import ancic.karim.onlyheat.data.noticeSession
 import ancic.karim.onlyheat.data.savePairing
 import ancic.karim.onlyheat.data.savedAuthKey
 import ancic.karim.onlyheat.feature.history.HistoryViewModel
+import ancic.karim.onlyheat.feature.settings.ControllerViewModel
 import ancic.karim.onlyheat.feature.history.HistoryTab
 import ancic.karim.onlyheat.feature.login.LoginScreen
 import ancic.karim.onlyheat.feature.room.RoomScreen
@@ -134,14 +134,12 @@ fun App(
         Surface(Modifier.fillMaxSize()) {
             val settings = koinInject<Settings>()
             var key by remember { mutableStateOf(savedAuthKey(settings)) }
-            val api = koinInject<HeatApi>()
             val k = key
             if (k == null) LoginScreen(
-                api,
                 requestLocalNetwork,
                 statusBarOnDark
             ) { pairing -> savePairing(settings, pairing); key = pairing.key }
-            else Main(api, k, requestLocalNetwork, hasLocalNetwork, notify, wakeAt, backgroundAlerts, notificationsAllowed, openNotificationSettings, scheduleTipRequests, appVersion, installUpdate) {
+            else Main(k, requestLocalNetwork, hasLocalNetwork, notify, wakeAt, backgroundAlerts, notificationsAllowed, openNotificationSettings, scheduleTipRequests, appVersion, installUpdate) {
                 if (clearSession(settings, k)) key = null
             }
         }
@@ -156,7 +154,6 @@ private class SessionStore : ViewModel(), ViewModelStoreOwner {
 
 @Composable
 private fun Main(
-    api: HeatApi,
     key: String,
     requestLocalNetwork: suspend () -> Boolean,
     hasLocalNetwork: () -> Boolean?,
@@ -186,6 +183,7 @@ private fun Main(
     LifecycleResumeEffect(model) { model.notificationsAllowed = notificationsAllowed(); onPauseOrDispose {} }
     val acs = koinViewModel<AcViewModel>(viewModelStoreOwner = store, key = "ac:$session:$key") { parametersOf(key) }
     val historyModel = koinViewModel<HistoryViewModel>(viewModelStoreOwner = store, key = "history:$session:$key") { parametersOf(key) }
+    val controller = koinViewModel<ControllerViewModel>(viewModelStoreOwner = store, key = "controller:$session:$key") { parametersOf(key) }
     val logout = { acs.endSession(); onLogout() }
     model.onLoggedOut = logout
     acs.snackbar = model.snackbar
@@ -261,7 +259,7 @@ private fun Main(
                                 model,
                                 acs,
                                 historyModel,
-                                api,
+                                controller,
                                 key,
                                 host,
                                 requestLocalNetwork,
@@ -282,8 +280,7 @@ private fun Main(
                         is Screen.RoomDetail -> NavEntry(screen) {
                             val room = model.home?.rooms?.find { it.id == screen.id }
                             if (room != null) RoomScreen(
-                                api,
-                                key,
+                                koinViewModel { parametersOf(key, room.id) },
                                 room,
                                 model.boosts.find { it.room == room.id },
                                 onBoost = { model.boost(room, it) },
@@ -329,7 +326,7 @@ private fun MainTabs(
     model: HomeViewModel,
     acs: AcViewModel,
     history: HistoryViewModel,
-    api: HeatApi,
+    controller: ControllerViewModel,
     key: String,
     host: String,
     requestLocalNetwork: suspend () -> Boolean,
@@ -359,11 +356,11 @@ private fun MainTabs(
 
                     Tab.Controller -> {
                         ControllerTab(
+                            controller,
                             model.home?.device,
                             host,
                             requestLocalNetwork,
                             hasLocalNetwork,
-                            cloudStatus = { attempt { api.home(key) }.exceptionOrNull() },
                             snackbar = model.snackbar,
                             backgroundAlerts = backgroundAlerts,
                             onRestarted = model::refreshRooms,
