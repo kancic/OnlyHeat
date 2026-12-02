@@ -256,7 +256,8 @@ internal fun roomNotices(
     val acWifi = LocalAcWifi.current
     val scope = rememberCoroutineScope()
     model.error?.let { e ->
-        list += Notice("error", Level.Error, e, icon = CloudOffIcon,
+        // Not closable: closed before the rooms ever load, the tab would be left without the error and its Retry.
+        list += Notice("error", Level.Error, e, icon = CloudOffIcon, closable = false,
             actions = listOf(NoticeAction(stringResource(Res.string.retry)) { model.refresh() }))
     }
     if (model.alertsOn && !model.notificationsAllowed) list += Notice("notifications", Level.Warning,
@@ -315,7 +316,8 @@ internal fun roomNotices(
         val keys = list.map { it.key }.toSet()
         LaunchedEffect(keys) { model.forgetClosed(keys) }
     }
-    return list.filter { it.key !in model.closed }.sortedBy { it.level }
+    // Unclosable ones always show, also if an older version saved them as closed.
+    return list.filter { !it.closable || it.key !in model.closed }.sortedBy { it.level }
 }
 
 /** Room problems by room id, shown on the room cards instead of the notification area. The fight shows in the

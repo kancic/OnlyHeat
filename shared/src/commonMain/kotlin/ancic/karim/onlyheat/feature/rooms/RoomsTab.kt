@@ -174,7 +174,8 @@ internal fun RoomsTab(
             },
         ) {
             when (val h = model.home) {
-                null if notices.isEmpty() -> RoomsSkeleton()
+                // Still loading: the skeleton, not other notices in its place. A failed load shows them all with the error.
+                null if model.error == null -> RoomsSkeleton()
                 // Adaptive: one column on a phone, two or more on wider windows.
                 // The app bar listens inside the refresh box, so a downward drag first expands the
                 // collapsed bar and only then pulls to refresh.
