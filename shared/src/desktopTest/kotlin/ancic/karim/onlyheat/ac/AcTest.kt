@@ -19,6 +19,7 @@ import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -64,6 +65,9 @@ class AcTest {
         val device = """{"t":"dev","mac":"f4911ed454bb"}"""
         assertEquals(reply(device), Gree.discoveryReply(packed(device)))
         assertNull(Gree.discoveryReply(packed("""{"t":"bindok","mac":"f4911ed454bb"}""")))
+        assertEquals(reply(device), Gree.discoveryReply(packed(device), "F4911ED454BB"))
+        assertNull(Gree.discoveryReply(packed(device), "f4911ed454bc"))
+        assertNull(Gree.discoveryReply(packed("""{"t":"dev"}"""), "f4911ed454bb"))
     }
 
     @Test
@@ -88,6 +92,22 @@ class AcTest {
         assertFalse(Gree.discovered(Gree.AP_HOST, "f4921ed454bb", "AC", hotspot).needsWifi)
         assertFalse(Gree.discovered("192.168.1.50", "f4911ed454bb", "AC", hotspot).needsWifi)
         assertEquals(hotspot, Gree.discovered(Gree.AP_HOST, "F4911ED454BB", "AC", hotspot))
+    }
+
+    @Test
+    fun homeWifiPickerUsesTheStrongestEligibleAccessPointForEachName() {
+        val weak = NearbyWifi("Home", "00:00:00:00:00:01", 2412, -80, 1)
+        val strong = weak.copy(bssid = "00:00:00:00:00:02", dbm = -45)
+        val other = weak.copy(ssid = "Neighbor", dbm = -60)
+        val results = listOf(
+            weak, other, strong,
+            weak.copy(ssid = "5 GHz only", mhz = 5200),
+            strong.copy(mhz = 5200, dbm = -30),
+            strong.copy(ssid = ""),
+            strong.copy(ssid = "1ed454bb", bssid = "f4:91:1e:d4:54:bb"),
+        )
+
+        assertEquals(listOf(strong, other), results.homeWifiNetworks())
     }
 
     @Test
@@ -136,13 +156,27 @@ class AcTest {
     }
 
     @Test
+    fun aResetUnitIsPairedAgainUnderTheSamePairingId() = runTest {
+        withSettings { s ->
+            s.linkAc("first", "r1", ac)
+            val reset = ac.copy(secret = "newKey", id = "other")
+            val used = s.withAc("first", "r1", ac.id, scan = { listOf(ac.asFound()) }, canUseCloud = { false }, rebind = { reset }) {
+                if (it.secret != reset.secret) throw AcUnreachable()
+                it
+            }
+            assertEquals(ac.copy(secret = reset.secret), used)
+            assertEquals(used, s.linkedAc("first", "r1"))
+        }
+    }
+
+    @Test
     fun cloudFallbackAfterAnUnansweredScanHit() = runTest {
         withSettings { s ->
             val moved = ac.asFound().copy(host = "192.168.100.54")
             for (found in listOf(ac.asFound(), moved)) {
                 s.linkAc("first", "r1", ac)
                 val lanHosts = mutableListOf<String>()
-                val used = s.withAc("first", "r1", ac.id, scan = { listOf(found) }, canUseCloud = { true }) {
+                val used = s.withAc("first", "r1", ac.id, scan = { listOf(found) }, canUseCloud = { true }, rebind = { ac }) {
                     if (it.viaCloud) it else {
                         lanHosts += it.host
                         throw AcUnreachable()
@@ -208,6 +242,60 @@ class AcTest {
             }
         } finally {
             Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun overlappingRefreshesSeeTheFailureToUpdateAnExistingCloudKey() = runTest {
+        withSettings { s ->
+            s.linkAc("first", "r1", ac)
+            s.putString("gree.cloud", """{"region":"eu","user":"test","uid":1,"token":"token","acs":[
+                {"mac":"${ac.mac}","module":"module","key":"old"}
+            ]}""")
+            val finishRegistration = CompletableDeferred<Unit>()
+            var registrations = 0
+            val model = AcViewModel(s, "first") {
+                registrations++
+                finishRegistration.await()
+                throw GreeCloudError("BindDev failed")
+            }
+            val state = AcState(false, AcMode.Cool, 24, AcFan.Low)
+            val poll = async { model.refresh(canScan = false) { state } }
+            runCurrent()
+            val afterSignIn = async { model.refresh(canScan = false) { state } }
+            runCurrent()
+            finishRegistration.complete(Unit)
+
+            assertTrue(poll.await())
+            assertTrue(afterSignIn.await())
+            assertEquals(1, registrations)
+            assertEquals("old", greeAccount(s)?.ac(ac.mac)?.key)
+        }
+    }
+
+    @Test
+    fun registrationsMergeAndOnlyWriteToTheirOriginalSession() {
+        withSettings { s ->
+            val legacy = """{"region":"eu","user":"test","uid":1,"token":"token","acs":[
+                {"mac":"${ac.mac}","module":"module","key":"old","ver":"V3.2"}
+            ]}"""
+            s.putString("gree.cloud", legacy)
+            val original = checkNotNull(greeAccount(s))
+            val other = "0011aabbccdd"
+
+            assertTrue(saveGreeRegistration(s, original, other, "second", null))
+            assertTrue(saveGreeRegistration(s, original, ac.mac.uppercase(), "new", null))
+            assertEquals("second", greeAccount(s)?.ac(other)?.key)
+            assertEquals(CloudAc(ac.mac.uppercase(), "module", "new", "V3.2"), greeAccount(s)?.ac(ac.mac))
+
+            greeSignOut(s)
+            assertFalse(saveGreeRegistration(s, original, other, "late", null))
+            assertNull(greeAccount(s))
+
+            s.putString("gree.cloud", legacy.dropLast(1) + ""","sessionId":"new-session"}""")
+            assertFalse(saveGreeRegistration(s, original, ac.mac, "late", null))
+            assertEquals("old", greeAccount(s)?.ac(ac.mac)?.key)
         }
     }
 

@@ -46,6 +46,19 @@ class GreeCloudTest {
     }
 
     @Test
+    fun bindDevSignsEachDeviceAfterTheAccount() {
+        val dev = Json.parseToJsonElement("""{"t":"dev","mac":"f4911ed454bb","mid":"10001","vender":"1","brand":"gree","ver":"V1.2.1"}""").jsonObject
+        val (entry, extra) = bindDevEntry(JsonPrimitive(7), "f4911ed454bb", "k3y", dev, "home")
+        val body = accountBody(r, {
+            mapOf("token" to JsonPrimitive("tok"), "uid" to JsonPrimitive(42), "devs" to JsonArray(listOf(entry)))
+        }, listOf("token", "uid"), extra)
+        assertEquals("f886bda68bd9984722d9ee9dcd66249d", body["datVc"]!!.jsonPrimitive.content)
+        assertEquals("7", entry["homeId"].toString())
+        assertEquals("home", entry["ssid"]!!.jsonPrimitive.content)
+        assertEquals("f4911ed454bb", entry["name"]!!.jsonPrimitive.content) // no name in the scan reply: its MAC
+    }
+
+    @Test
     fun oldModulesUseTheGateway() {
         assertFalse(usesMqtt("V2.0.0"))
         assertFalse(usesMqtt("1.45"))

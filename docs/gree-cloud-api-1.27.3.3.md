@@ -1,22 +1,106 @@
 # Gree cloud API: Gree+ 1.27.3.3
 
-Static analysis of Android Gree+ (`com.gree.greeplus`, version 1.27.3.3, ARM64, Dart 3.8.1), pulled
-on 2026-11-27. Blutter at `4a60ac648bf448c5a7596437243bcd0b9376fdf0` recovered annotated Dart assembly
-and the object pool for snapshot `830f4f59e7969c70b595182826435c19`. The Android side is packed. JADX
-recovered the loader stubs, but the handlers for
-Gree+'s platform calls were unavailable. OnlyHeat currently implements the separate UDP/7000 LAN protocol
-in [Gree.kt](../shared/src/commonMain/kotlin/ancic/karim/onlyheat/ac/Gree.kt).
+Analysis of Android Gree+ (`com.gree.greeplus`, version 1.27.3.3, ARM64, Dart 3.8.1).
+Blutter at `4a60ac648bf448c5a7596437243bcd0b9376fdf0` recovered annotated Dart assembly and the object
+pool for snapshot `830f4f59e7969c70b595182826435c19` from the 2026-11-27 pull. A 2026-12-02 pull from
+the phone also yielded five Android DEX files after the APK initialized in an isolated emulator.
+OnlyHeat implements the UDP/7000 LAN protocol
+in [Gree.kt](../shared/src/commonMain/kotlin/ancic/karim/onlyheat/ac/Gree.kt)
+and access to devices already on an account in [GreeCloud.kt](../shared/src/commonMain/kotlin/ancic/karim/onlyheat/ac/GreeCloud.kt).
 
-**Result.** A published client implements two remote paths. Both start with the account HTTP API. The MQTT
+**Result.** Gree+ provisions Wi-Fi and supplies a regional dispatcher to the module, then the app
+registers the device with the signed-in Gree account using `POST /App/BindDev`.
+A published client implements two remote control paths. Both start with the account HTTP API. The MQTT
 path uses the account UID and token directly. The legacy path discovers the device's relay with
 `/App/QueryOnline`. The installed APK's Dart references to `/sign` belong to BLE commissioning. The
-exact wire settings below come from the published client where the APK hands off to Android.
+registration request below comes from the recovered Android code. The remote control wire settings
+in the later sections come from the published client.
 
 **Evidence.** “Dart” means read in the installed app's decompiled code. “Reference client” means read in
 the linked implementation. “Reported live” identifies a third-party observation on their equipment.
-“Inferred” marks a connection between those sources. This investigation made no live cloud calls.
+“Inferred” marks a connection between those sources.
 
 ---
+
+## AC setup and cloud registration
+
+**Observed on the phone, 2026-12-02.** In Android Gree+ 1.27.3.3, the signed-in **My Home** screen
+showed the existing AC in its assigned room. The top-right **+** opened the appliance picker and
+started searching nearby. Under **Add by category**, choosing **AC** opened **Device Reset**.
+The screen offers three reset instructions depending on the controller:
+
+| Controller | Reset instruction with the AC off |
+|---|---|
+| Wireless remote with Wi-Fi button | Press **Mode** and **WiFi** together until the AC beeps. |
+| Wireless remote without Wi-Fi button | Hold **Mode** and **Turbo** together for 10 seconds, until the second beep. |
+| Wired controller | Hold **Function** and **Fan** together for 5 seconds and look for `oC`. |
+
+After confirming the reset prompt and tapping **Next**, the app warned that the device hotspot can
+take about two minutes to appear. Continuing opened **Connecting device**, which searched for the
+unit. The existing AC was left paired and its Wi-Fi was left untouched.
+
+**Gree's documented next steps.** The app asks for the home Wi-Fi network and password. Gree's
+Vireo Gen3 manual specifies 2.4 GHz. In the manual setup described by Gree's Wi-Fi + BLE module
+guide, the phone joins the module's temporary Wi-Fi hotspot and then supplies the home network
+details. Once added, the device appears in the signed-in device list. Gree's network diagram
+shows the AC reaching Gree Cloud through the home router and the phone reaching Gree Cloud over
+cellular or another Wi-Fi network. [Vireo Gen3 Wi-Fi setup][vireo-setup] ·
+[Gree Wi-Fi + BLE module guide][ble-setup] · [Gree+ network diagram][gree-network]
+
+### Android code recovered from the phone's APK
+
+Android reported
+`io.gree.activity.device.devicecfg.combinecfg.CombineConfigActivity` as the active screen during
+the search. The manifest also declares `manualcfg.ManualSelectDeviceActivity`,
+`manualcfg.ManualSelectRouteActivity`, `manualcfg.ManualCommitActivity`,
+`newmoduleblecfg.NewModuleBleSearchDeviceActivity`, `newmoduleblecfg.NewModuleBleAutoCommitActivity`
+and `common.DistributeDeviceToRoomActivity` under the same `devicecfg` package. The APK includes
+`libBLEasyConfigAPI.so`, which exports BroadLink EasyConfig JNI entry points. Those symbols
+establish that the library ships with the app. The phone's test stopped at discovery, so the
+transport chosen for this AC remains unknown.
+
+The base APK's `classes.dex` contains four Jiagu loader classes and an appended packed payload.
+Running the unmodified APK in a fresh Android emulator yielded five DEX files whose header
+checksums match. JADX recovered the registration request builder and the paths that call it.
+
+| Step | Recovered Android code |
+|---|---|
+| Give the module Wi-Fi and a dispatcher | In the hotspot path, `jk.i.run` calls `fl.a.e(ssid, password)`. It sends `{"t":"wlan","ssid":"…","psw":"…","host":"…"}` to `192.168.1.1:7000`. The `host` comes from the selected region's `disHost`. The newer BLE path in `jl.k` also supplies `host`, in `WlanInfoPackBean`. |
+| Obtain the device key | `DeviceManage.parseBindPack` saves the key from the module's LAN bind reply. The BLE path can obtain the key from the module's BLE response. |
+| Bind the device to the Gree account | The hotspot path passes the discovered device through `xb.k.d` → `xb.h.call` → `xb.k.c`. The BLE path in `jk.d.d` waits for `wificon == 1` before building the request. Both call `com.gree.corelibrary.HttpApi.bindDevHomeDeviceRequest`, which sends `POST /App/BindDev` to the regional account API. The BLE callback in `jk.b.onOk` checks for `r == 200`. |
+
+### `POST /App/BindDev`
+
+The top-level JSON contains `api`, `datVc`, `uid`, `token` and `devs`. For a standalone AC the
+device entry built by the hotspot path includes the selected `homeId`, device `mac` and `key`,
+`mid`, `vender`, `brand`, `catalog`, `name`, `ver` and home Wi-Fi `ssid`. Paths for
+bridged devices set `pmac`. Some paths also supply firmware or device metadata.
+
+`SyncHomeDeviceBean.check()` builds `datVc` as lowercase MD5 of the UTF-8 string
+`APP_HASH + "_" + token + "_" + uid`, followed by `"_" + mac + "_" + key + "_" + mid + "_" + vender`
+for each device in request order. The Android `APIInfoBean` computes `api.vc` from
+`appId + "_" + APP_HASH + "_" + t + "_" + r`. Android uses **epoch milliseconds** for `api.r`.
+The reference client in §1 uses epoch seconds. The Android regional account transport applies
+the `GAEN1` header and AES-ECB/PKCS7 with base64 encoding.
+
+An offline emulator run intercepted the official builder before transport. Synthetic inputs
+produced `https://eugrih.gree.com/App/BindDev`, the fields above and the expected digest.
+Server acceptance and the complete pairing flow on the physical AC remain untested.
+
+**OnlyHeat.** On modules it recognizes, OnlyHeat sends the `wlan` message with the home SSID and
+password to `192.168.1.1:7000` over the module's temporary hotspot. It also sends `host` as
+`<region>.dis.gree.com`, using the account's region or `eu` when signed out. On 2026-12-02, every `disHost` from `/App/GetRegion` matched this
+form, and mainland China used `dis.gree.com`. OnlyHeat's LAN `bind` command obtains the device key. When signed in, OnlyHeat registers the
+AC after pairing with `/App/BindDev` in the account's first home. On sign-in, it registers paired ACs
+that the account lacks or holds with another key. A reset gives the module a new key, and
+the account keeps the old key until the device is registered again. `mid`, `vender`, `brand`, `catalog`, `name` and `ver` come from the module's
+LAN scan reply.
+
+**Observed on the user's AC (firmware V1.2.1), 2026-12-02.** The account API accepted `/App/BindDev`. Without
+`host`, the reset module stayed offline in `/App/QueryOnline`. With `host: "eu.dis.gree.com"`, it appeared online
+18 s later (`svr: eu02.as.gree.com:16386`, `isSSL: false`). The reset gave the module a new key,
+which the LAN `bind` then returned. Remote control worked after re-registering that key.
+[OnlyHeat LAN protocol](gree-lan-1.27.3.3.md) · [OnlyHeat cloud client](../shared/src/commonMain/kotlin/ancic/karim/onlyheat/ac/GreeCloud.kt)
 
 ## 1. Account HTTP API
 
@@ -67,8 +151,30 @@ channel boundary. The wire token, UID and digest come from the native side. In
 `platform/apis/net/iot1/platform_userdata.dart`, `UserData.getHomeList` has an empty argument map
 and `UserData.getDeviceList` takes a numeric `homeId`. `DeviceBean.fromJson` in
 `modules/common/bean/device_bean.dart` reads `mac`, `key`, `name`, `pmac`, `mid` and `ver`.
-The installed build's use of the reference client's app ID, app hash, AES key and `Gaen1` header, and
-its exact login and device-list wire endpoints, remain unconfirmed.
+The recovered Android `HttpApi` also resolves `/App/UserLoginV2`, `/App/GetHomes`,
+`/App/GetDevsInRoomsOfHomeV2` and `/App/QueryOnline`. See the registration section for the
+Android transport and timestamp differences.
+
+### Other endpoints in Gree+ Android
+
+These paths were resolved from the APK's runtime string table and matched to request builders in
+`com.gree.corelibrary.HttpApi`.
+
+| Path | Use in the app |
+|---|---|
+| `/App/GetDevsInRoomsOfHomeV5` | Load devices grouped by room for a home. The room manager has a call site for V5, and the APK also contains the V2 builder. |
+| `/App/GetDevsInRoomsOfUserHomesV1`, `/App/GetDevsOfUserHomes` | Query devices across the user's homes. |
+| `/App/GetRoomsInfoOfHome`, `/App/GetDevsNotInRoomOfHomeV1` | List rooms and devices without a room assignment. |
+| `/App/CreateNewRoom`, `/App/AddOrMoveDevToRoom` | Create a room or assign one or more devices to a room. |
+| `/App/ModDev`, `/App/UnbindHomeDev`, `/App/DelSubDev` | Edit a home device, unlink a device, or remove a bridged subdevice. |
+| `/Stats/GetHomeDevEnergySummary` | The Energy screen requests a home's energy summary with `homeId` and numeric `timeZone` and reads `data` when `r == 200`. **Observed live, 2026-12-03:** `datVc` signs `token`, `uid`, `homeId`; `timeZone` (sent as `1`) is unsigned. The user's home replied `data: {hasElectricity: 0, curMonth: [], curMonthTotal: 0, lastMonth: [], lastMonthTotal: 0, lastMonthSamePeriod: 0}`: no device on it measures power. |
+| `/App/GetDevRealTimeFault` | Query current faults for device MACs. **Observed live, 2026-12-03:** fields `token`, `uid`, `macs` (array), all signed in that order. The user's AC, with no fault, replied `{"r":200,"msgs":[]}`; the entry format of a real fault is unknown. |
+| `/App/GetCloudTimerOfHome` | Read a home's cloud timers. |
+| `/App/GetDevCustomData`, `/App/SetDevCustomData` | Read or write custom device data. |
+| `/GreeAccess/access/action` | Firmware metadata lookup through actions `grihApisQueryFirmware` and `grihApisQueryFirmwareBatch`. |
+
+Except where marked as observed live, these endpoints were inspected offline. Their live responses and
+per-device availability remain unverified.
 
 ## 2. The regional `/sign` URLs
 
@@ -83,9 +189,10 @@ paths as well.
 The native bridge receives `loginType: "0"`, `username`, `password`, `checkType: "2"` and
 `serverHost`. The Dart login callback reads `code` and `data.token`, calls
 `BleCommissioning.bleAccessToken` (`BleCommission.getBleAccessToken` with the token), then reads
-`data.access_token` from the second bridge reply. Those are native bridge fields. The HTTP method,
-headers, request fields, hash or HMAC, timestamp and raw reply for `/sign` are inside the packed
-side and remain unknown. There is no evidence in these call sites of broker provisioning.
+`data.access_token` from the second bridge reply. Those are native bridge fields. The recovered
+Android `HttpApi` joins the supplied regional base URL with `/wx/auth/login` for the login POST
+and with `/authz/oauth/v20/token` for the token exchange GET. For the European base in the Flutter
+caller, the resulting login path is `/sign/wx/auth/login`.
 [MQTT login flow in the reference client][discovery]
 
 ## 3. MQTT connection and topics
@@ -211,9 +318,8 @@ uses `StandardMethodCodec` (`pp.txt` at `0x8810`). The JSON uses
 | `platform/apis/net/iot1/platform_devicedata.dart` · `DeviceData.getPowerOffCmd` | `DeviceData.getPowerOffCmd` | `mid`, `pMac`, `mac` |
 | `platform/apis/net/iot1/platform_system.dart` · `System.turnOnOrOffGroupSwitch` | `System.turnOnOrOffGroupSwitch` | `groupId`, `opt` |
 
-`queryDevState` is a bridge call from the message UI. The data on the wire, the single-AC
-control handler and the Paho options could not be recovered from the packed Android side.
-ADB reported the shell user with no `su` on its path. No runtime dex dump was attempted.
+`queryDevState` is a bridge call from the message UI. The original Flutter analysis stops at
+the channel boundary. The later Android recovery above traces device registration.
 
 ## 7. Client recipe
 
@@ -245,9 +351,12 @@ This is the published client's flow for a status read. A write uses the same pat
   both with vendor server trust material?
 - Which broker settings, cipher rules, topic filters and reply correlation does Android Gree+
   1.27.3.3 itself use? Which path and cipher work for the user's units?
-- Does the installed build still use all the reference client's HTTP signing constants and device
-  listing path? What method and payload does the BLE native handler use for `/sign`?
+- Do the native HTTP signing constants match the reference client's constants? What does the
+  BLE account server return on the wire?
 
+[vireo-setup]: https://www.greecomfort.com/assets/our-products/vireo-gen3/documents/vireo-gen3-owner-s-manual-bo.pdf#page=17
+[ble-setup]: https://manuals.plus/m/f665e4bfa4bf4f425fb718a0f3d418d4607d5f44f48a2a93a0b802a5972dfdcd
+[gree-network]: https://www.greecomfort.com/assets/documents/resource-materials/wifi-info/gree-wifi-app-qr-code.pdf#page=1
 [luc10]: https://github.com/luc10/gree-api-client/blob/main/api_client.py
 [http]: https://github.com/davo22/greeclimate/blob/91e6b951d248457ba3f019835951ed39093095aa/greeclimate_davo22/cloud_api.py
 [discovery]: https://github.com/davo22/greeclimate/blob/91e6b951d248457ba3f019835951ed39093095aa/greeclimate_davo22/cloud_discovery.py#L91

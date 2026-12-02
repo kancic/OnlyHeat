@@ -10,6 +10,7 @@ import android.net.MacAddress
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.ScanResult
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
 import android.os.SystemClock
@@ -23,6 +24,7 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /** Wi-Fi scan results need precise location even with Nearby devices (and location turned on, or they're empty). */
 fun canScanWifi(context: Context) =
@@ -37,12 +39,38 @@ internal actual fun nearbyWifi(): List<NearbyWifi> {
     // per 2 minutes, so a new one is asked only once they're a minute old; the next refresh reads it.
     val bootMicros = SystemClock.elapsedRealtime() * 1000
     if (results.none { bootMicros - it.timestamp < 60_000_000 }) @Suppress("DEPRECATION") wifi.startScan()
+    return results.toNearbyWifi(bootMicros)
+}
+
+@Suppress("DEPRECATION")
+internal actual suspend fun refreshNearbyWifi(): List<NearbyWifi>? {
+    val context = androidContextOrNull() ?: return null
+    if (!canScanWifi(context)) return null
+    val wifi = context.getSystemService(WifiManager::class.java) ?: return null
+    val scanned = CompletableDeferred<Unit>()
+    val callback = object : WifiManager.ScanResultsCallback() {
+        override fun onScanResultsAvailable() { scanned.complete(Unit) }
+    }
+    wifi.registerScanResultsCallback(context.mainExecutor, callback)
+    try {
+        if (!wifi.startScan()) return null
+        return withTimeoutOrNull(10.seconds) {
+            scanned.await()
+            wifi.scanResults.toNearbyWifi(SystemClock.elapsedRealtime() * 1000)
+        }
+    } finally {
+        wifi.unregisterScanResultsCallback(callback)
+    }
+}
+
+@Suppress("DEPRECATION")
+private fun List<ScanResult>.toNearbyWifi(bootMicros: Long): List<NearbyWifi> {
     val now = nowSeconds()
     // Android keeps reporting a network for a while after it's gone: only ones seen within 3 minutes of the newest
     // result (the AC refresh runs every 2) count, so a reset AC's notice goes once fresh scans stop seeing it. Measured
     // from the newest, not now: after a resume, or while Android refuses scans, the last results stay.
-    val newest = results.maxOfOrNull { it.timestamp } ?: return emptyList()
-    return results.filter { newest - it.timestamp < 180_000_000 }
+    val newest = maxOfOrNull { it.timestamp } ?: return emptyList()
+    return filter { newest - it.timestamp < 180_000_000 }
         .map { NearbyWifi(it.SSID, it.BSSID, it.frequency, it.level, now - (bootMicros - it.timestamp) / 1_000_000) }
 }
 

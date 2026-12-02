@@ -79,6 +79,14 @@ internal data class NearbyWifi(val ssid: String, val bssid: String, val mhz: Int
 /** Nearby Wi-Fi networks seen within 3 minutes of the latest scan, without joining them; empty where the platform can't scan. */
 internal expect fun nearbyWifi(): List<NearbyWifi>
 
+/** Requests a new Wi-Fi scan. Null when the platform can't supply fresh results. */
+internal expect suspend fun refreshNearbyWifi(): List<NearbyWifi>?
+
+internal fun List<NearbyWifi>.homeWifiNetworks(): List<NearbyWifi> =
+    filter { it.mhz in 2400..2499 && it.ssid.isNotBlank() && hotspotOf(it.ssid, it.bssid) == null }
+        .sortedByDescending { it.dbm }
+        .distinctBy { it.ssid }
+
 /** Spotting a reset AC by its own Wi-Fi needs the platform's permission (Android: location, since Wi-Fi scan results
  *  need it). [ask] shows the permission dialog, or the app's system settings once the dialog no longer shows.
  *  [on] is the Settings switch (on by default, though the permission is asked only from the notice); one instance
@@ -133,6 +141,9 @@ internal interface AcProtocol {
     suspend fun joinWifi(found: FoundAc, ssid: String, password: String): Unit = throw AcUnreachable()
     /** Whether [ac] can be reached away from home ([LinkedAc.throughCloud]): the user signed in to an account it's on. */
     fun remote(ac: LinkedAc): Boolean = false
+    /** Puts [ac] on the brand's cloud account the user is signed in to, under its key; true if that changed the account.
+     *  Only for a key the AC just answered to on the home network: the account may hold the right one. */
+    suspend fun addToCloud(ac: LinkedAc): Boolean = false
 }
 
 internal val acProtocols: List<AcProtocol> = listOf(Gree)
@@ -143,6 +154,7 @@ internal suspend fun FoundAc.joinWifi(ssid: String, password: String) = protocol
 /** The reset AC whose own Wi-Fi this is, of any brand; null for any other Wi-Fi. */
 internal fun hotspotOf(ssid: String, bssid: String) = acProtocols.firstNotNullOfOrNull { it.hotspot(ssid, bssid) }
 internal suspend fun LinkedAc.status() = protocolOf(protocol).status(this)
+internal suspend fun LinkedAc.addToCloud() = protocolOf(protocol).addToCloud(this)
 internal fun LinkedAc.remote() = acProtocols.firstOrNull { it.id == protocol }?.remote(this) == true
 internal suspend fun LinkedAc.apply(change: AcChange, isCurrent: () -> Boolean): AcState? =
     protocolOf(protocol).applyConfirmed(this, change, isCurrent)
@@ -205,12 +217,27 @@ internal fun Settings.linkAc(key: String, roomId: String, ac: LinkedAc?) {
 
 internal fun Settings.clearAcLinks() = keys.filter { it.startsWith(AC_ROOM) }.forEach(::remove)
 
+private val rebindLock = Mutex()
+private val lastRebind = mutableMapOf<String, Long>()
+
+/** Pairs a found AC again, at most once per 5 min per AC (the scan cache's age): a cached scan hit may be a unit that
+ *  only dropped a packet or has left, and each bind that goes unanswered costs a timeout. */
+private suspend fun rebindSeldom(found: FoundAc): LinkedAc {
+    val now = nowSeconds()
+    rebindLock.withLock {
+        if (now - (lastRebind[found.mac] ?: 0L) < 5 * 60) throw AcUnreachable()
+        lastRebind[found.mac] = now
+    }
+    return found.bind()
+}
+
 /** Runs [block] on the room's AC. If it doesn't answer, it may have a new address: look for it (a fresh scan at most
- *  every 5 min; in between, the last scan's results). Not on the network at all: through its brand's cloud, if signed in.
+ *  every 5 min; in between, the last scan's results). Found but still silent: a reset may have given it a new key, so pair
+ *  it again under the same pairing id ([rebindSeldom]). Not on the network at all: through its brand's cloud, if signed in.
  *  ponytail: away from home every call waits out the LAN timeouts first; remember the last route if that's too slow. */
 internal suspend fun <T> Settings.withAc(
     key: String, roomId: String, linkId: String, scan: suspend () -> List<FoundAc> = { scanAcs() },
-    canUseCloud: (LinkedAc) -> Boolean = LinkedAc::remote,
+    canUseCloud: (LinkedAc) -> Boolean = LinkedAc::remote, rebind: suspend (FoundAc) -> LinkedAc = ::rebindSeldom,
     block: suspend (LinkedAc) -> T,
 ): T {
     val ac = linkedAc(key, roomId)?.takeIf { it.id == linkId } ?: throw AcUnreachable()
@@ -218,13 +245,21 @@ internal suspend fun <T> Settings.withAc(
         block(ac)
     } catch (e: AcUnreachable) {
         if (e.actual != null || linkedAc(key, roomId) != ac) throw e
-        val moved = scan().firstOrNull { it.protocol == ac.protocol && it.mac == ac.mac && it.host != ac.host }
+        val seen = scan().firstOrNull { it.protocol == ac.protocol && it.mac == ac.mac }
         if (linkedAc(key, roomId) != ac) throw e
-        val local = if (moved == null) ac else ac.copy(host = moved.host).also { linkAc(key, roomId, it) }
-        val failure = if (moved == null) e else try {
-            return block(local)
-        } catch (retry: AcUnreachable) {
-            retry
+        var local = ac
+        var failure = e
+        if (seen != null && seen.host != ac.host) {
+            local = ac.copy(host = seen.host).also { linkAc(key, roomId, it) }
+            failure = try { return block(local) } catch (retry: AcUnreachable) { retry }
+        }
+        if (seen != null && failure.actual == null) {
+            val rebound = attempt { rebind(seen) }.getOrNull()?.copy(id = ac.id)
+            if (rebound != null && rebound.secret != local.secret && linkedAc(key, roomId) == local) {
+                log("AC ${ac.mac}: paired again, its key changed")
+                local = rebound.also { linkAc(key, roomId, it) }
+                failure = try { return block(local) } catch (retry: AcUnreachable) { retry }
+            }
         }
         if (failure.actual != null || linkedAc(key, roomId) != local || !canUseCloud(local)) throw failure
         block(local.throughCloud())

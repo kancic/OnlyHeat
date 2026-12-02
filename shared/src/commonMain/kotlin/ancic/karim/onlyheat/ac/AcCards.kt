@@ -1,6 +1,7 @@
 package ancic.karim.onlyheat.ac
 
 import ancic.karim.onlyheat.data.Room
+import ancic.karim.onlyheat.data.attempt
 import ancic.karim.onlyheat.data.deg
 import ancic.karim.onlyheat.res.*
 import ancic.karim.onlyheat.ui.AcIcon
@@ -160,13 +161,19 @@ internal fun AcFoundCard(
 /** The home Wi-Fi for an AC on its own Wi-Fi: picked from the nearby 2.4 GHz networks (or typed, for a hidden one).
  *  It starts as the phone's current Wi-Fi if that's one of them, or wherever the platform can't scan. */
 @Composable
-private fun WifiDialog(networks: List<NearbyWifi>, onDismiss: () -> Unit, onJoin: (ssid: String, password: String) -> Unit) {
+private fun WifiDialog(cachedNetworks: List<NearbyWifi>, onDismiss: () -> Unit, onJoin: (ssid: String, password: String) -> Unit) {
+    var refreshedNetworks by remember { mutableStateOf<List<NearbyWifi>?>(null) }
+    val networks = refreshedNetworks ?: cachedNetworks
     var ssid by rememberSaveable {
         val current = currentWifi()?.takeIf { (s, b) -> hotspotOf(s, b) == null }?.first
         mutableStateOf(current?.takeIf { networks.isEmpty() || networks.any { n -> n.ssid == it } }.orEmpty())
     }
     var picking by remember { mutableStateOf(false) }
-    var typing by rememberSaveable { mutableStateOf(networks.isEmpty()) } // a hidden network, or nothing listed
+    var manualEntry by rememberSaveable { mutableStateOf(false) }
+    val typing = manualEntry || networks.isEmpty()
+    LaunchedEffect(Unit) {
+        refreshedNetworks = attempt { refreshNearbyWifi()?.homeWifiNetworks() }.getOrNull()
+    }
     val password = remember { TextFieldState() }
     var showPassword by remember { mutableStateOf(false) }
     AlertDialog(
@@ -178,7 +185,7 @@ private fun WifiDialog(networks: List<NearbyWifi>, onDismiss: () -> Unit, onJoin
                 ExposedDropdownMenuBox(picking, { picking = it && !typing }) {
                     // A picker while there are networks to pick (no keyboard); a text field after Other network.
                     OutlinedTextField(
-                        ssid, { ssid = it },
+                        ssid, { ssid = it; manualEntry = true },
                         Modifier.menuAnchor(
                             if (typing) ExposedDropdownMenuAnchorType.PrimaryEditable else ExposedDropdownMenuAnchorType.PrimaryNotEditable,
                         ).fillMaxWidth(),
@@ -189,7 +196,7 @@ private fun WifiDialog(networks: List<NearbyWifi>, onDismiss: () -> Unit, onJoin
                             { ExposedDropdownMenuDefaults.TrailingIcon(picking) }
                         },
                     )
-                    ExposedDropdownMenu(picking, { picking = false }) {
+                    ExposedDropdownMenu(picking && !typing, { picking = false }) {
                         networks.forEach { n ->
                             // Bars like Android's Wi-Fi list: -55 dBm and up is full.
                             val bars = when { n.dbm >= -55 -> 4; n.dbm >= -66 -> 3; n.dbm >= -77 -> 2; else -> 1 }
@@ -198,7 +205,7 @@ private fun WifiDialog(networks: List<NearbyWifi>, onDismiss: () -> Unit, onJoin
                                 trailingIcon = { Icon(SignalIcons[bars - 1], stringResource(Res.string.ac_wifi_signal, bars)) },
                             )
                         }
-                        DropdownMenuItem({ Text(stringResource(Res.string.ac_wifi_other)) }, { ssid = ""; typing = true; picking = false })
+                        DropdownMenuItem({ Text(stringResource(Res.string.ac_wifi_other)) }, { ssid = ""; manualEntry = true; picking = false })
                     }
                 }
                 OutlinedSecureTextField( // like the PIN field
@@ -219,7 +226,7 @@ private fun WifiDialog(networks: List<NearbyWifi>, onDismiss: () -> Unit, onJoin
         },
         confirmButton = {
             // A listed name goes out as listed (SSIDs may end in spaces); a typed one loses stray spaces.
-            TextButton({ onJoin(if (typing) ssid.trim() else ssid, password.text.toString()) }, enabled = ssid.isNotBlank(), shapes = ButtonDefaults.shapes()) {
+            TextButton({ onJoin(if (manualEntry) ssid.trim() else ssid, password.text.toString()) }, enabled = ssid.isNotBlank(), shapes = ButtonDefaults.shapes()) {
                 Text(stringResource(Res.string.ac_wifi_connect))
             }
         },

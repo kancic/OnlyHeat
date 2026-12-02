@@ -268,7 +268,8 @@
     <string name="ac_cloud_email">E-pošta</string>
     <string name="ac_cloud_password">Lozinka</string>
     <string name="ac_cloud_failed">Prijava nije uspjela. Provjerite e-poštu i lozinku.</string>
-    <string name="ac_cloud_none">Prijavljeni ste, ali nijedna vaša spojena klima nije u tom računu.</string>
+    <string name="ac_cloud_added">Dodano u vaš Gree račun, za upravljanje izvan kuće.</string>
+    <string name="ac_cloud_add_failed">Dodavanje u Gree račun nije uspjelo. Spojite se na kućni Wi-Fi i pokušajte ponovno ili dodajte klimu u Gree+.</string>
     <string name="ac_cloud_sign_out">Odjava</string>
     <string name="heating_title">Pod</string>
     <string name="ac_header_off">klima ugašena</string>

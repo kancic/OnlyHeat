@@ -267,7 +267,8 @@
     <string name="ac_cloud_email">Email</string>
     <string name="ac_cloud_password">Password</string>
     <string name="ac_cloud_failed">Couldn’t sign in. Check the email and password.</string>
-    <string name="ac_cloud_none">Signed in, but none of your paired air conditioners are in that account.</string>
+    <string name="ac_cloud_added">Added to your Gree account, for control away from home.</string>
+    <string name="ac_cloud_add_failed">Adding to your Gree account failed. Be on your home Wi-Fi and try again, or add the AC in Gree+.</string>
     <string name="ac_cloud_sign_out">Sign out</string>
     <string name="heating_title">Floor</string>
     <string name="ac_header_off">AC off</string>

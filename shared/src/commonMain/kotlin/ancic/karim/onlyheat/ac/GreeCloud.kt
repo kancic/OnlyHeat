@@ -21,6 +21,7 @@ import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+import kotlin.uuid.Uuid
 
 // A Gree+ / EWPE Smart account reaches a paired AC away from home: the same "pack" messages as on the LAN, relayed
 // by Gree's cloud. Protocol: docs/gree-cloud-api-1.27.3.3.md. Only the uid and token are kept, never the password.
@@ -39,16 +40,21 @@ internal expect suspend fun <T> withCloudSocket(host: String, port: Int, tls: Bo
 
 /** ponytail: iOS has no cloud sockets yet (it'd need NWConnection); the account is hidden there. */
 internal expect val cloudSockets: Boolean
+internal expect fun <T> withGreeAccountLock(block: () -> T): T
 
 private const val APP_ID = "4920681951525131286"
 private const val APP_HASH = "0fa513124aa97781d1f3f40d61ca1a89"
 private const val HTTP_KEY = "#G\$&^jgfujy6ujxt"
 private const val GREE_CLOUD = "gree.cloud"
+internal const val GREE_REGION = "eu"
 
 /** One AC on the account. [module]: its Wi-Fi module's MAC, which the cloud addresses. [ver]: the module's protocol. */
 internal data class CloudAc(val mac: String, val module: String, val key: String, val ver: String?)
 
-internal data class GreeAccount(val region: String, val user: String, val uid: JsonPrimitive, val token: String, val acs: List<CloudAc>)
+internal data class GreeAccount(
+    val region: String, val user: String, val uid: JsonPrimitive, val token: String, val acs: List<CloudAc>,
+    val sessionId: String?,
+)
 
 class GreeCloudError(message: String) : Exception(message)
 
@@ -65,7 +71,9 @@ internal fun apiTime(epochSeconds: Long): String {
 }
 
 /** The request body before encryption: [fields] plus the "api" block and the "datVc" digest over [signed]. */
-internal fun accountBody(epochSeconds: Long, fields: (t: String) -> Map<String, JsonElement>, signed: List<String>): JsonObject {
+internal fun accountBody(
+    epochSeconds: Long, fields: (t: String) -> Map<String, JsonElement>, signed: List<String>, extra: List<String> = emptyList(),
+): JsonObject {
     val t = apiTime(epochSeconds)
     val f = fields(t)
     fun text(e: JsonElement) = if (e is JsonArray) e.joinToString("_") { it.jsonPrimitive.content } else e.jsonPrimitive.content
@@ -75,12 +83,14 @@ internal fun accountBody(epochSeconds: Long, fields: (t: String) -> Map<String, 
             put("vc", md5Hex("${APP_ID}_${APP_HASH}_${t}_$epochSeconds"))
         }
         f.forEach { (k, v) -> put(k, v) }
-        put("datVc", md5Hex(APP_HASH + "_" + signed.joinToString("_") { text(f.getValue(it)) }))
+        put("datVc", md5Hex(APP_HASH + "_" + (signed.map { text(f.getValue(it)) } + extra).joinToString("_")))
     }
 }
 
-private suspend fun accountPost(region: String, path: String, signed: List<String>, fields: (t: String) -> Map<String, JsonElement>): JsonObject {
-    val body = accountBody(Clock.System.now().epochSeconds, fields, signed)
+private suspend fun accountPost(
+    region: String, path: String, signed: List<String>, extra: List<String> = emptyList(), fields: (t: String) -> Map<String, JsonElement>,
+): JsonObject {
+    val body = accountBody(Clock.System.now().epochSeconds, fields, signed, extra)
     val reply = HttpClient().use { http ->
         http.post("https://${region}grih.gree.com$path") {
             header("Gaen1", "5ac2bdf935bcca70")
@@ -96,7 +106,7 @@ private suspend fun accountPost(region: String, path: String, signed: List<Strin
 }
 
 /** Signs in and keeps the account's ACs. ponytail: Europe only (eugrih); add a region picker for accounts elsewhere. */
-internal suspend fun greeSignIn(s: Settings, user: String, password: String, region: String = "eu") {
+internal suspend fun greeSignIn(s: Settings, user: String, password: String, region: String = GREE_REGION) {
     val login = accountPost(region, "/App/UserLoginV2", listOf("user", "psw", "t")) { t ->
         mapOf("user" to JsonPrimitive(user), "psw" to JsonPrimitive(loginHash(password, t)), "t" to JsonPrimitive(t))
     }
@@ -115,19 +125,69 @@ internal suspend fun greeSignIn(s: Settings, user: String, password: String, reg
         }
     }
     log("Gree account: ${acs.size} ACs, modules " + acs.joinToString { it.ver ?: "?" })
-    s.putString(GREE_CLOUD, buildJsonObject {
-        put("region", region); put("user", user); put("uid", uid); put("token", token)
-        putJsonArray("acs") { acs.forEach { add(buildJsonObject { put("mac", it.mac); put("module", it.module); put("key", it.key); put("ver", it.ver) }) } }
-    }.toString())
+    withGreeAccountLock { s.save(GreeAccount(region, user, uid, token, acs, Uuid.random().toString())) }
 }
 
-internal fun greeSignOut(s: Settings) = s.remove(GREE_CLOUD)
+private fun Settings.save(a: GreeAccount) = putString(GREE_CLOUD, buildJsonObject {
+    put("region", a.region); put("user", a.user); put("uid", a.uid); put("token", a.token)
+    put("sessionId", a.sessionId)
+    putJsonArray("acs") { a.acs.forEach { add(buildJsonObject { put("mac", it.mac); put("module", it.module); put("key", it.key); put("ver", it.ver) }) } }
+}.toString())
+
+/** The Gree server a module reports to; Gree+ hands it over with the home Wi-Fi. Matches every disHost in
+ *  https://globalgrih.gree.com/App/GetRegion (2026-12-02). */
+internal fun greeDispatcher(region: String) = if (region.isEmpty()) "dis.gree.com" else "$region.dis.gree.com"
+
+/** The /App/BindDev device entry and its datVc tail, from the module's scan reply [dev] and its LAN [key]. */
+internal fun bindDevEntry(homeId: JsonElement, mac: String, key: String, dev: JsonObject, ssid: String?): Pair<JsonObject, List<String>> {
+    val mid = dev.str("mid").orEmpty()
+    val vender = dev.str("vender").orEmpty()
+    val entry = buildJsonObject {
+        put("homeId", homeId); put("mac", mac); put("key", key); put("mid", mid); put("vender", vender)
+        put("brand", dev.str("brand").orEmpty()); put("catalog", dev.str("catalog").orEmpty())
+        put("name", dev.str("name") ?: mac); put("ver", dev.str("ver").orEmpty()); put("ssid", ssid.orEmpty())
+    }
+    return entry to listOf(mac, key, mid, vender)
+}
+
+/** Adds an AC to the signed-in account's first home. A reset gives the module a new key, so the MAC is registered again.
+ *  ponytail: first home only; ask which home if an account ever has several. */
+internal suspend fun greeRegister(s: Settings, account: GreeAccount, mac: String, key: String, dev: JsonObject, ssid: String?): Boolean {
+    val current = currentGreeAccount(s, account) ?: return false
+    if (current.ac(mac)?.key == key) return false
+    val auth = mapOf("token" to JsonPrimitive(account.token), "uid" to account.uid)
+    val homes = accountPost(account.region, "/App/GetHomes", listOf("token", "uid")) { auth }["home"] as? JsonArray
+    val homeId = homes?.firstOrNull()?.jsonObject?.get("id") ?: throw GreeCloudError("no home on the account")
+    val (entry, signed) = bindDevEntry(homeId, mac, key, dev, ssid)
+    if (currentGreeAccount(s, account) == null) return false
+    accountPost(account.region, "/App/BindDev", listOf("token", "uid"), signed) { auth + ("devs" to JsonArray(listOf(entry))) }
+    return saveGreeRegistration(s, account, mac, key, dev.str("ver")).also { if (it) log("Gree account: added $mac") }
+}
+
+internal fun saveGreeRegistration(
+    s: Settings, account: GreeAccount, mac: String, key: String, ver: String?,
+): Boolean = withGreeAccountLock {
+    val current = currentGreeAccount(s, account) ?: return@withGreeAccountLock false
+    // Keep the module MAC sign-in read (pmac): the cloud's MQTT topics use it. A new AC: its own MAC until next sign-in.
+    val old = current.ac(mac)
+    val added = CloudAc(mac, old?.module ?: mac, key, ver ?: old?.ver)
+    s.save(current.copy(acs = current.acs.filterNot { it.mac.equals(mac, ignoreCase = true) } + added))
+    true
+}
+
+private fun currentGreeAccount(s: Settings, account: GreeAccount): GreeAccount? =
+    greeAccount(s)?.takeIf { it.copy(acs = account.acs) == account }
+
+internal fun greeSignOut(s: Settings, account: GreeAccount? = null) = withGreeAccountLock {
+    if (account == null || currentGreeAccount(s, account) != null) s.remove(GREE_CLOUD)
+}
 
 internal fun greeAccount(s: Settings): GreeAccount? = runCatching {
     val o = Json.parseToJsonElement(s.getStringOrNull(GREE_CLOUD) ?: return null).jsonObject
     GreeAccount(
         o.str("region")!!, o.str("user")!!, o["uid"]!!.jsonPrimitive, o.str("token")!!,
         o["acs"]!!.jsonArray.map { a -> a.jsonObject.let { CloudAc(it.str("mac")!!, it.str("module")!!, it.str("key")!!, it.str("ver")) } },
+        o.str("sessionId"),
     )
 }.getOrNull()
 
@@ -258,7 +318,7 @@ private suspend fun <T> mqttExchange(
         if (type != 0x20 || ack.size < 2) throw AcUnreachable()
         if (ack[1].toInt() == 4 || ack[1].toInt() == 5) { // bad user name or password: the token ran out
             log("Gree cloud: token refused, signing out")
-            greeSignOut(s)
+            greeSignOut(s, account)
             throw AcUnreachable()
         }
         if (ack[1].toInt() != 0) throw AcUnreachable()

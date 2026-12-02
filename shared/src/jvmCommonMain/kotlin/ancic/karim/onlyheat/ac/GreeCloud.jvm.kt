@@ -13,6 +13,10 @@ internal actual fun md5(data: ByteArray): ByteArray = java.security.MessageDiges
 
 internal actual val cloudSockets = true
 
+private val greeAccountLock = Any()
+
+internal actual fun <T> withGreeAccountLock(block: () -> T): T = synchronized(greeAccountLock, block)
+
 internal actual suspend fun <T> withCloudSocket(
     host: String, port: Int, tls: Boolean, exchange: (CloudSocket) -> T,
 ): T? = suspendCancellableCoroutine { continuation ->

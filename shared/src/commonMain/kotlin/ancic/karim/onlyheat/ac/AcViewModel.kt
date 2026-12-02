@@ -1,6 +1,5 @@
 package ancic.karim.onlyheat.ac
 
-import ancic.karim.onlyheat.data.Room
 import ancic.karim.onlyheat.data.attempt
 import ancic.karim.onlyheat.data.decodeSet
 import ancic.karim.onlyheat.data.log
@@ -12,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.russhwolf.settings.Settings
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
@@ -23,7 +23,11 @@ private const val AC_MINIMIZED = "ac.minimized2" // renamed so everyone starts m
 private const val AC_AWAY = "away.acPairings" // under "away.": logout clears it with the rest of Away
 
 /** AC state for the Rooms tab. Outlives tab switches like [HomeViewModel]. */
-internal class AcViewModel(private val settings: Settings, private val key: String) : ViewModel() {
+internal class AcViewModel(
+    private val settings: Settings,
+    private val key: String,
+    private val registerAc: suspend (LinkedAc) -> Boolean = { it.addToCloud() },
+) : ViewModel() {
     var linked by mutableStateOf(settings.linkedAcs(key))
         private set
     /** Room id -> state; null = didn't answer (away from home). No entry yet = still asking. */
@@ -88,8 +92,7 @@ internal class AcViewModel(private val settings: Settings, private val key: Stri
             lastReport = report
             log("ACs $report" + seen.joinToString("") { (w) -> "; ${w.bssid}: ${w.dbm} dBm, seen ${now - w.seenAt} s ago" })
         }
-        homeWifi = wifi.filter { it.mhz < 2500 && it.ssid.isNotBlank() && hotspotOf(it.ssid, it.bssid) == null }
-            .sortedByDescending { it.dbm }.distinctBy { it.ssid } // strongest first: the home router, then neighbours
+        homeWifi = wifi.homeWifiNetworks()
         // A paired AC that was reset needs its Wi-Fi again too. Already on its Wi-Fi: the scan's own entry comes first.
         found = (nearby + hotspots).distinctBy { it.protocol to it.mac }.filter { it.needsWifi || (it.protocol to it.mac) !in taken }
     }
@@ -111,25 +114,33 @@ internal class AcViewModel(private val settings: Settings, private val key: Stri
     }
 
     /** [canScan] is null where access can't be checked. There, resume automatic scans after a user starts discovery.
-     *  [scanWifi]: also look for reset ACs by their own Wi-Fi ([AcWifiAccess.active]). */
-    suspend fun refresh(canScan: Boolean?, scanWifi: Boolean = false, read: suspend (LinkedAc) -> AcState = { it.status() }) {
+     *  [scanWifi]: also look for reset ACs by their own Wi-Fi ([AcWifiAccess.active]). Returns true if registration failed. */
+    suspend fun refresh(
+        canScan: Boolean?, scanWifi: Boolean = false, read: suspend (LinkedAc) -> AcState = { it.status() },
+    ): Boolean {
         this.scanWifi = scanWifi
+        val onLan = mutableListOf<LinkedAc>() // answered at home: their keys are the modules' current ones
         coroutineScope {
             if ((canScan ?: discoveryEnabled) && !binding && !discovering) launch { updateFound() }
             linked.forEach { (id, ac) ->
                 val revision = revisions[id]
                 if (id in awayRooms || pending[id]?.isActive == true) return@forEach
                 launch {
-                    val state = attempt { settings.withAc(key, id, ac.id, block = read) }.getOrNull()
+                    val state = attempt {
+                        settings.withAc(key, id, ac.id) { unit -> read(unit).also { if (!unit.viaCloud) onLan += unit } }
+                    }.getOrNull()
                     if (revisions[id] == revision) states[id] = state
                 }
             }
         }
-        linked = settings.linkedAcs(key) // an address may have moved
+        linked = settings.linkedAcs(key) // an address may have moved, or a reset AC was paired again (withAc)
         cloudUser = greeAccount(settings)?.user // a refused token signs out
+        // Missing from the account or under an old key (a reset, wherever it was paired again): register it. A failure
+        // retries next refresh. ponytail: every refresh while it fails; back off if Gree ever minds.
+        return cloudUser != null && addToCloud(onLan, reportFailure = false)
     }
 
-    fun assign(ac: FoundAc, room: Room) = viewModelScope.launch {
+    fun assign(ac: FoundAc, roomId: String) = viewModelScope.launch {
         if (binding) return@launch
         binding = true
         try {
@@ -141,14 +152,16 @@ internal class AcViewModel(private val settings: Settings, private val key: Stri
                 return@launch
             }
             if (savedAuthKey(settings) == key) {
-                linked[room.id]?.let { old -> found += old.asFound() } // replaced: offer it again
-                invalidate(room.id)
-                settings.linkAc(key, room.id, bound)
+                linked[roomId]?.let { old -> found += old.asFound() } // replaced: offer it again
+                invalidate(roomId)
+                settings.linkAc(key, roomId, bound)
                 linked = settings.linkedAcs(key)
                 found = found.filterNot { it.protocol == bound.protocol && it.mac == bound.mac }
-                val revision = revisions[room.id]
+                val revision = revisions[roomId]
                 val state = attempt { bound.status() }.getOrNull()
-                if (revisions[room.id] == revision) states[room.id] = state
+                if (revisions[roomId] == revision) states[roomId] = state
+                // Put it on the brand's account too, as its own app would have; a reset AC has a new key the account lacks.
+                if (cloudUser != null) launch { addToCloud(listOf(bound), reportFailure = true) }
             }
         } finally {
             binding = false
@@ -189,9 +202,48 @@ internal class AcViewModel(private val settings: Settings, private val key: Stri
             signingIn = false
         }
         cloudUser = greeAccount(settings)?.user
-        if (!ok) snackbar?.showSnackbar(getString(Res.string.ac_cloud_failed))
-        else if (linked.values.none { it.remote() }) snackbar?.showSnackbar(getString(Res.string.ac_cloud_none))
-        else refresh(canScan = false)
+        if (!ok) {
+            snackbar?.showSnackbar(getString(Res.string.ac_cloud_failed))
+            return@launch
+        }
+        // Refresh registers units that answer at home. Membership alone cannot tell whether a key update failed.
+        val registrationFailed = refresh(canScan = false)
+        if (cloudUser != null && (registrationFailed || linked.values.any { !it.remote() })) {
+            snackbar?.showSnackbar(getString(Res.string.ac_cloud_add_failed))
+        }
+    }
+
+    private val adding = mutableMapOf<Pair<String?, String>, CompletableDeferred<Boolean>>()
+
+    /** Puts [acs] on the signed-in account under their keys where it lacks them; says when that's done. */
+    private suspend fun addToCloud(acs: Collection<LinkedAc>, reportFailure: Boolean): Boolean {
+        var added = 0
+        var failed = false
+        for (ac in acs) {
+            val account = greeAccount(settings) ?: break
+            val registration = account.sessionId to ac.mac.lowercase()
+            val inFlight = adding[registration]
+            if (inFlight != null) {
+                if (inFlight.await()) failed = true
+                continue
+            }
+            val result = CompletableDeferred<Boolean>()
+            adding[registration] = result
+            var registrationFailed = false
+            try {
+                registrationFailed = attempt { registerAc(ac) }
+                    .onSuccess { if (it) added++ }
+                    .onFailure { log("Adding ${ac.mac} to the cloud account failed", it) }
+                    .isFailure
+                if (registrationFailed) failed = true
+            } finally {
+                adding.remove(registration)
+                result.complete(registrationFailed)
+            }
+        }
+        val message = if (failed && reportFailure) Res.string.ac_cloud_add_failed else if (added > 0) Res.string.ac_cloud_added else return failed
+        viewModelScope.launch { snackbar?.showSnackbar(getString(message)) }
+        return failed
     }
 
     fun cloudSignOut() {

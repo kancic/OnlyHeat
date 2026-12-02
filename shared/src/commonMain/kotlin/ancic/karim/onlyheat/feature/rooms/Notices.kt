@@ -298,7 +298,7 @@ internal fun roomNotices(
         // Found can be minimized but not closed: closing would lose the AC until it drops off the network.
         if (found != null) list += Notice("ac-found:${found.protocol}:${found.mac}:${found.bssid}", Level.Suggestion, custom = { m, _ ->
             AcFoundCard(
-                h.rooms, acs.binding, acs.minimized, m, { acs.assign(found, it) }, acs::minimize,
+                h.rooms, acs.binding, acs.minimized, m, { acs.assign(found, it.id) }, acs::minimize,
                 if (found.needsWifi) { ssid, password -> acs.joinWifi(found, ssid, password) } else null, acs.homeWifi,
             )
         })

@@ -183,12 +183,15 @@ internal object Gree : AcProtocol {
 
     private val cloudSettings by lazy { Settings() }
 
+    // The cloud path encrypts with the account's own key, so being on the account is enough; [addToCloud] fixes a stale one.
     override fun remote(ac: LinkedAc) = cloudSockets && greeAccount(cloudSettings)?.ac(ac.mac) != null
 
     private val logged = mutableSetOf<String>()
 
-    internal fun discoveryReply(reply: String): JsonObject? =
-        unpack(reply, GENERIC_KEY)?.takeIf { it.str("t") == "dev" }
+    internal fun discoveryReply(reply: String, expectedMac: String? = null): JsonObject? =
+        unpack(reply, GENERIC_KEY)?.takeIf {
+            it.str("t") == "dev" && (expectedMac == null || it.str("mac").equals(expectedMac, ignoreCase = true))
+        }
 
     // Asks each address directly: some units ignore broadcast scans.
     override suspend fun scan(hosts: List<String>): List<FoundAc> {
@@ -214,7 +217,12 @@ internal object Gree : AcProtocol {
     override suspend fun joinWifi(found: FoundAc, ssid: String, password: String) {
         if (!found.needsWifi || found.ssid == null || found.bssid == null) throw AcUnreachable()
         // The module may leave its hotspot before its reply goes out.
-        val message = buildJsonObject { put("psw", password); put("ssid", ssid); put("t", "wlan") }.toString()
+        val message = buildJsonObject {
+            put("psw", password); put("ssid", ssid); put("t", "wlan")
+            // Without a dispatcher the module never comes online in the Gree cloud, and only a reset fixes that.
+            // Signed out: Europe, the only region sign-in uses, so signing in later still works.
+            put("host", greeDispatcher(greeAccount(cloudSettings)?.region ?: GREE_REGION))
+        }.toString()
         val reply = exchangeOnWifi(found, AP_PASSWORD, PORT, message)
         if (reply != null && !wifiAccepted(reply)) throw AcUnreachable()
     }
@@ -236,6 +244,15 @@ internal object Gree : AcProtocol {
     override suspend fun bind(found: FoundAc): LinkedAc {
         val r = request(found.host, found.mac, GENERIC_KEY, buildJsonObject { put("mac", found.mac); put("t", "bind"); put("uid", 0) })
         return LinkedAc(id, found.mac, found.host, r.str("key") ?: throw AcUnreachable())
+    }
+
+    override suspend fun addToCloud(ac: LinkedAc): Boolean {
+        val account = greeAccount(cloudSettings) ?: return false
+        if (account.ac(ac.mac)?.key == ac.secret) return false
+        val dev = udpExchange(listOf(ac.host), PORT, """{"t":"scan"}""", 3.seconds, first = true) {
+            discoveryReply(it, ac.mac)
+        }.firstOrNull()?.second ?: throw AcUnreachable()
+        return greeRegister(cloudSettings, account, ac.mac, ac.secret, dev, currentWifi()?.first)
     }
 
     override suspend fun status(ac: LinkedAc): AcState {
