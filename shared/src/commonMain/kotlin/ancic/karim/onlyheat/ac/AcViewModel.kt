@@ -1,8 +1,8 @@
 package ancic.karim.onlyheat.ac
 
+import ancic.karim.onlyheat.data.Log
 import ancic.karim.onlyheat.data.attempt
 import ancic.karim.onlyheat.data.decodeSet
-import ancic.karim.onlyheat.data.log
 import ancic.karim.onlyheat.data.nowSeconds
 import ancic.karim.onlyheat.data.savedAuthKey
 import ancic.karim.onlyheat.res.*
@@ -94,7 +94,7 @@ internal class AcViewModel(
             "; on its own Wi-Fi: " + seen.joinToString { (w) -> "${w.ssid} (${w.bssid})" }.ifEmpty { "none" }
         if (report != lastReport) {
             lastReport = report
-            log("ACs $report" + seen.joinToString("") { (w) -> "; ${w.bssid}: ${w.dbm} dBm, seen ${now - w.seenAt} s ago" })
+            Log.d("ACs $report" + seen.joinToString("") { (w) -> "; ${w.bssid}: ${w.dbm} dBm, seen ${now - w.seenAt} s ago" })
         }
         homeWifi = wifi.homeWifiNetworks()
         // A paired AC that was reset needs its Wi-Fi again too. Already on its Wi-Fi: the scan's own entry comes first.
@@ -157,7 +157,8 @@ internal class AcViewModel(
         try {
             // A module that just joined the home Wi-Fi can skip a few seconds of replies: ask it again.
             val bound = attempt { acs.bind(ac) }.let { if (it.isFailure && ac.mac in wifiSent) attempt { acs.bind(ac) } else it }.getOrElse {
-                log("AC bind to ${ac.mac} at ${ac.host} failed", it)
+                Log.d("AC bind to ${ac.mac} at ${ac.host} failed")
+                Log.w("AC bind failed", it)
                 updateFound(force = true)
                 launch { snackbar?.showSnackbar(getString(Res.string.ac_bind_failed)) }
                 return@launch
@@ -184,12 +185,12 @@ internal class AcViewModel(
         if (binding) return@launch
         binding = true
         val sent = try {
-            attempt { acs.joinWifi(ac, ssid, password) }.onFailure { log("AC Wi-Fi setup failed", it) }.isSuccess
+            attempt { acs.joinWifi(ac, ssid, password) }.onFailure { Log.w("AC Wi-Fi setup failed", it) }.isSuccess
         } finally {
             binding = false
         }
         if (sent) {
-            log("AC ${ac.mac}: sent the home Wi-Fi $ssid")
+            Log.d("AC ${ac.mac}: sent the home Wi-Fi $ssid")
             wifiSent[ac.mac] = nowSeconds()
             rescan = true
             found -= ac
@@ -208,7 +209,7 @@ internal class AcViewModel(
         if (signingIn) return@launch
         signingIn = true
         val ok = try {
-            attempt { acs.cloudSignIn(user.trim(), password) }.onFailure { log("Gree sign-in failed", it) }.isSuccess
+            attempt { acs.cloudSignIn(user.trim(), password) }.onFailure { Log.w("Gree sign-in failed", it) }.isSuccess
         } finally {
             signingIn = false
         }
@@ -244,7 +245,7 @@ internal class AcViewModel(
             try {
                 registrationFailed = attempt { registerAc(ac) }
                     .onSuccess { if (it) added++ }
-                    .onFailure { log("Adding ${ac.mac} to the cloud account failed", it) }
+                    .onFailure { Log.d("Adding ${ac.mac} to the cloud account failed"); Log.w("Adding an AC to the cloud account failed", it) }
                     .isFailure
                 if (registrationFailed) failed = true
             } finally {
@@ -334,7 +335,7 @@ internal class AcViewModel(
                             }
                         }.onFailure {
                             states[room] = (it as? AcUnreachable)?.actual
-                            log("AC change failed", it)
+                            Log.w("AC change failed", it)
                             failed += room
                         }
                     } finally {
@@ -373,7 +374,7 @@ internal class AcViewModel(
                             ?: confirmed?.let(change::on) ?: acs.status(unit)
                     }
                 }.getOrElse {
-                    log("AC change failed", it)
+                    Log.w("AC change failed", it)
                     viewModelScope.launch { snackbar?.showSnackbar(getString(Res.string.ac_failed)) }
                     if (it is AcUnreachable) it.actual
                     else attempt { acs.withAc(key, roomId, ac.id, acs::status) }.getOrNull()

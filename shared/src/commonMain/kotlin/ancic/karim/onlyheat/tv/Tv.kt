@@ -1,12 +1,12 @@
 package ancic.karim.onlyheat.tv
 
+import ancic.karim.onlyheat.data.Log
 import ancic.karim.onlyheat.data.SonyTv
 import ancic.karim.onlyheat.data.SonyTvRepository
 import ancic.karim.onlyheat.data.TvChannel
 import ancic.karim.onlyheat.data.TvUnreachable
 import ancic.karim.onlyheat.data.WrongTvPin
 import ancic.karim.onlyheat.data.attempt
-import ancic.karim.onlyheat.data.log
 import ancic.karim.onlyheat.res.*
 import ancic.karim.onlyheat.ui.PinField
 import ancic.karim.onlyheat.ui.pinComplete
@@ -65,9 +65,10 @@ internal class TvViewModel(private val repo: SonyTvRepository) : ViewModel() {
         if (tv != null) attempt { repo.responds() }.getOrDefault(false) else {
             if (!spotting) {
                 spotting = true
-                val found = attempt { repo.spot() }.onFailure { log("TV scan failed", it) }.getOrNull()
+                val found = attempt { repo.spot() }.onFailure { Log.w("TV scan failed", it) }.getOrNull()
                 spottedNow = found != null
-                log("TV scan: ${found ?: "none"}")
+                Log.d("TV scan: ${found ?: "none"}")
+                Log.i("TV scan: ${found?.model?.ifEmpty { "found" } ?: "none"}")
             }
             spottedNow
         }

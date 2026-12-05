@@ -13,7 +13,6 @@ import ancic.karim.onlyheat.data.deg
 import ancic.karim.onlyheat.data.fmt1
 import ancic.karim.onlyheat.data.hasThermalIntelligence
 import ancic.karim.onlyheat.data.isCold
-import ancic.karim.onlyheat.data.log
 import ancic.karim.onlyheat.feature.history.Legend
 import ancic.karim.onlyheat.feature.history.StatsLine
 import ancic.karim.onlyheat.feature.history.TempChart

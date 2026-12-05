@@ -4,10 +4,10 @@ import ancic.karim.onlyheat.data.ControllerRepository
 import ancic.karim.onlyheat.data.DashboardTarget
 import ancic.karim.onlyheat.data.HOTSPOT
 import ancic.karim.onlyheat.data.HeatRepository
+import ancic.karim.onlyheat.data.Log
 import ancic.karim.onlyheat.data.ServerUnreachable
 import ancic.karim.onlyheat.data.WrongDashboardPin
 import ancic.karim.onlyheat.data.attempt
-import ancic.karim.onlyheat.data.log
 import ancic.karim.onlyheat.data.rememberLanTarget
 import ancic.karim.onlyheat.data.savedLanTarget
 import ancic.karim.onlyheat.res.Res
@@ -162,7 +162,8 @@ internal class ControllerViewModel(
                     }
                 }
             }
-            log("diagnostics: cloud=$cloud local=$local ($host)")
+            Log.d("diagnostics host: $host")
+            Log.i("diagnostics: cloud=$cloud local=$local")
         } finally {
             checking = false
         }

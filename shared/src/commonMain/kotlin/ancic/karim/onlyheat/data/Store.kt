@@ -87,7 +87,7 @@ suspend fun syncHistory(api: HeatApi, history: ReadingDao, key: String, s: Setti
             val points = api.last24h(key).flatMap { it.points }.outside()
             if (points.isNotEmpty()) history.store(outside, points)
             s.putLong(outsideSync, now)
-        }.onFailure { log("outside history failed", it) }
+        }.onFailure { Log.w("outside history failed", it) }
     }
     rooms.getOrThrow()
 }

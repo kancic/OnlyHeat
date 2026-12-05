@@ -1,11 +1,11 @@
 package ancic.karim.onlyheat.ac
 
+import ancic.karim.onlyheat.data.Log
 import ancic.karim.onlyheat.data.Loose
 import ancic.karim.onlyheat.data.Objects
 import ancic.karim.onlyheat.data.attempt
 import ancic.karim.onlyheat.data.bool
 import ancic.karim.onlyheat.data.json
-import ancic.karim.onlyheat.data.log
 import com.russhwolf.settings.Settings
 import io.ktor.client.HttpClient
 import io.ktor.client.request.header
@@ -160,7 +160,7 @@ internal suspend fun greeSignIn(s: Settings, user: String, password: String, reg
                 CloudAc(mac, dev.pmac ?: mac, dev.key ?: return@mapNotNull null, dev.ver)
             }
     }
-    log("Gree account: ${acs.size} ACs, modules " + acs.joinToString { it.ver ?: "?" })
+    Log.i("Gree account: ${acs.size} ACs, modules " + acs.joinToString { it.ver ?: "?" })
     withGreeAccountLock { s.save(GreeAccount(region, user, uid, token, acs, Uuid.random().toString())) }
 }
 
@@ -191,7 +191,7 @@ internal suspend fun greeRegister(s: Settings, account: GreeAccount, mac: String
     val (entry, signed) = bindDevEntry(homeId, mac, key, dev, ssid)
     if (currentGreeAccount(s, account) == null) return false
     accountPost<AccountStatus>(account.region, "/App/BindDev", listOf("token", "uid"), signed) { auth + ("devs" to json.encodeToJsonElement(listOf(entry))) }
-    return saveGreeRegistration(s, account, mac, key, dev.ver).also { if (it) log("Gree account: added $mac") }
+    return saveGreeRegistration(s, account, mac, key, dev.ver).also { if (it) Log.d("Gree account: added $mac") }
 }
 
 internal fun saveGreeRegistration(
@@ -255,7 +255,7 @@ internal suspend fun greeCloudRequest(s: Settings, mac: String, inner: JsonObjec
         if (!isCurrent()) throw AcUnreachable()
         val reply = attempt { way() }.onFailure {
             currentCoroutineContext().ensureActive()
-            log("Gree cloud $name failed", it)
+            Log.w("Gree cloud $name failed", it)
         }.getOrNull()
         if (reply != null) return reply
     }
@@ -341,7 +341,7 @@ private suspend fun <T> mqttExchange(
         val (type, ack) = socket.readPacket()
         if (type != 0x20 || ack.size < 2) throw AcUnreachable()
         if (ack[1].toInt() == 4 || ack[1].toInt() == 5) { // bad user name or password: the token ran out
-            log("Gree cloud: token refused, signing out")
+            Log.i("Gree cloud: token refused, signing out")
             greeSignOut(s, account)
             throw AcUnreachable()
         }

@@ -91,11 +91,11 @@ class HeatApi(private val http: HttpClient = HttpClient { install(HttpTimeout) {
                 throw e // a real answer from the server, retrying won't change it
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                log("$path attempt ${attempt + 1}/3 failed", e)
+                Log.d("$path attempt ${attempt + 1}/3 failed: $e")
                 last = e
             }
         }
-        log("$path gave up after 3 attempts")
+        Log.w("$path gave up after 3 attempts", last)
         throw ServerUnreachable(last)
     }
 

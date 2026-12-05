@@ -142,7 +142,7 @@ class LocalApi(
         val cleared = entries.isEmpty() && result?.type == "warning"
         if (result?.type != "success" && !cleared) throw ApiException(result?.message ?: "Save failed")
         // Stored. A failed read-back must not report the save as failed.
-        attempt { readSchedule(base) }.onFailure { log("schedule read-back failed", it) }.getOrNull()
+        attempt { readSchedule(base) }.onFailure { Log.w("schedule read-back failed", it) }.getOrNull()
     }
 
     /** Whether the controller installs new firmware by itself at night; null when its firmware has no such setting. */
@@ -166,7 +166,7 @@ class LocalApi(
         val target = withController { target ->
             // The controller may go down before it answers.
             attempt { submitForm("http://${target.host}/include/ajax/device-restart.php", parameters { }) }
-                .onFailure { log("reboot request got no answer", it) }
+                .onFailure { Log.w("reboot request got no answer", it) }
             target
         }
         delay(10_000) // the dashboard waits this long before polling too

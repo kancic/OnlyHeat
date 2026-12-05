@@ -1,5 +1,6 @@
 package ancic.karim.onlyheat
 
+import ancic.karim.onlyheat.data.Log
 import ancic.karim.onlyheat.data.Update
 import android.app.ActivityManager
 import android.app.PendingIntent
@@ -73,7 +74,7 @@ class UpdateReceiver : BroadcastReceiver() {
             else context.notifyHeat(context.getString(R.string.update_ready), open = confirm)
         } else if (status != PackageInstaller.STATUS_SUCCESS) {
             // e.g. STATUS_FAILURE_CONFLICT: the installed app is signed with another key (an old debug install).
-            android.util.Log.w("OnlyHeat", "update failed: ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
+            Log.w("update failed: ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
         }
     }
 }

@@ -1,5 +1,6 @@
 package ancic.karim.onlyheat.ac
 
+import ancic.karim.onlyheat.data.Log
 import ancic.karim.onlyheat.data.Room
 import ancic.karim.onlyheat.data.attempt
 import ancic.karim.onlyheat.data.currentLanConnection
@@ -7,7 +8,6 @@ import ancic.karim.onlyheat.data.fingerprint
 import ancic.karim.onlyheat.data.isPrivateIpv4
 import ancic.karim.onlyheat.data.lanHosts
 import ancic.karim.onlyheat.data.localIpv4s
-import ancic.karim.onlyheat.data.log
 import ancic.karim.onlyheat.data.nowSeconds
 import ancic.karim.onlyheat.data.savedAuthKey
 import ancic.karim.onlyheat.data.warmSetting
@@ -187,7 +187,7 @@ internal suspend fun scanAcs(force: Boolean = false): List<FoundAc> = scanLock.w
     lastNetwork = network
     val hosts = lanHosts()
     lastFound = if (hosts.isEmpty()) emptyList() else coroutineScope {
-        acProtocols.map { p -> async { attempt { p.scan(hosts) }.onFailure { log("${p.id} scan failed", it) }.getOrElse { emptyList() } } }
+        acProtocols.map { p -> async { attempt { p.scan(hosts) }.onFailure { Log.d("${p.id} scan failed: $it") }.getOrElse { emptyList() } } }
             .awaitAll().flatten().distinctBy { it.protocol to it.mac }
     }
     lastScan = nowSeconds()
@@ -256,7 +256,7 @@ internal suspend fun <T> Settings.withAc(
         if (seen != null && failure.actual == null) {
             val rebound = attempt { rebind(seen) }.getOrNull()?.copy(id = ac.id)
             if (rebound != null && rebound.secret != local.secret && linkedAc(key, roomId) == local) {
-                log("AC ${ac.mac}: paired again, its key changed")
+                Log.d("AC ${ac.mac}: paired again, its key changed")
                 local = rebound.also { linkAc(key, roomId, it) }
                 failure = try { return block(local) } catch (retry: AcUnreachable) { retry }
             }
@@ -291,7 +291,7 @@ suspend fun coolRooms(s: Settings, linkIds: List<String>): Boolean {
                         val wanted = current.copy(power = true, mode = AcMode.Cool, target = current.target.coerceAtMost(cap))
                         ac.apply(current.changeTo(wanted)) { s.linkedAc(key, room) == ac }
                     }
-                }.onFailure { log("AC on failed", it) }.isSuccess
+                }.onFailure { Log.w("AC on failed", it) }.isSuccess
             }
         }.awaitAll().all { it }
     } ?: false

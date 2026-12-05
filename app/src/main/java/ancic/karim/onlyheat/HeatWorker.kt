@@ -1,6 +1,7 @@
 package ancic.karim.onlyheat
 
 import ancic.karim.onlyheat.data.HeatRepository
+import ancic.karim.onlyheat.data.Log
 import ancic.karim.onlyheat.data.alertsEnabled
 import ancic.karim.onlyheat.data.attempt
 import ancic.karim.onlyheat.data.checkAlerts
@@ -34,14 +35,14 @@ class HeatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val key = savedAuthKey(settings)
         key?.let {
             attempt { repo.syncHistory(it) } // no-op unless 6 h have passed
-                .onFailure { android.util.Log.w("OnlyHeat", "history sync failed", it) }
+                .onFailure { Log.w("history sync failed", it) }
         }
         if (alertsEnabled(settings)) checkAlerts(repo, settings).forEach {
             val posted = applicationContext.notifyHeat(it.text, alert = true, acLinks = it.acLinks)
             if (posted) it.firmware?.let { v -> markFirmwareNotified(settings, v) }
         }
         val boostsDone = attempt { endExpiredBoosts(repo, savedAuthKey(settings), settings) }
-            .onFailure { android.util.Log.w("OnlyHeat", "ending boosts failed", it) }.isSuccess
+            .onFailure { Log.w("ending boosts failed", it) }.isSuccess
         updateQuietly()
         refreshWidgets(applicationContext)
         return if (boostsDone || runAttemptCount >= 5) Result.success() else Result.retry()
@@ -55,7 +56,7 @@ private suspend fun HeatWorker.updateQuietly() {
     val update = attempt { checkUpdate(current) }.getOrNull() ?: return
     if (settings.getStringOrNull("updateTried") == update.version) return
     settings.putString("updateTried", update.version)
-    attempt { applicationContext.installUpdate(update) }.onFailure { android.util.Log.w("OnlyHeat", "update failed", it) }
+    attempt { applicationContext.installUpdate(update) }.onFailure { Log.w("update failed", it) }
 }
 
 private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()

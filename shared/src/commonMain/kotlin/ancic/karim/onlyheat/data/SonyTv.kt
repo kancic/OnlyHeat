@@ -103,7 +103,8 @@ class SonyTvRepository(private val settings: Settings) {
         relocated = true
         val host = find().map { it.host }.filter { it != tv.host }
             .firstOrNull { client(connectMs = 1_500) { interfaces(it) }.any { (hw, _) -> sameMac(hw, mac) } } ?: return null
-        log("TV moved: ${tv.host} -> $host")
+        Log.d("TV moved: ${tv.host} -> $host")
+        Log.i("TV moved to a new address")
         settings.getStringOrNull(authKey(tv.host))?.let { settings.putString(authKey(host), it) }
         save(tv.copy(host = host))
         return host
@@ -292,4 +293,4 @@ private suspend fun wakeOnLan(mac: String) = attempt {
             }
         }
     }
-}.onFailure { log("Wake-on-LAN failed", it) }
+}.onFailure { Log.w("Wake-on-LAN failed", it) }

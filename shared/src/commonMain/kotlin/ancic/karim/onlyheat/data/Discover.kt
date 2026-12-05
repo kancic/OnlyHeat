@@ -158,7 +158,7 @@ internal suspend fun HttpClient.hasDashboard(host: String, expectedName: String?
     dashboardPage(host)?.let { expectedName == null || dashboardName(it) == expectedName } == true
 
 internal suspend fun lanHosts(exclude: String? = null): List<String> {
-    val addrs = attempt { localIpv4s() }.getOrElse { log("cannot list network interfaces", it); emptyList() }
+    val addrs = attempt { localIpv4s() }.getOrElse { Log.w("cannot list network interfaces", it); emptyList() }
     return scanHosts(addrs).filter { it != exclude }
 }
 

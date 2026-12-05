@@ -1,9 +1,9 @@
 package ancic.karim.onlyheat.ac
 
+import ancic.karim.onlyheat.data.Log
 import ancic.karim.onlyheat.data.Loose
 import ancic.karim.onlyheat.data.LooseList
 import ancic.karim.onlyheat.data.json
-import ancic.karim.onlyheat.data.log
 import com.russhwolf.settings.Settings
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.BoundDatagramSocket
@@ -224,7 +224,7 @@ internal object Gree : AcProtocol {
         val ap = wifi?.takeIf { it == currentWifi() }?.let { (ssid, bssid) -> hotspot(ssid, bssid) }
         return replies.map { (host, reply) ->
             val (dev, mac) = reply
-            if (logged.add(mac)) log("Gree scan reply from $host: $mac, firmware ${dev.ver}")
+            if (logged.add(mac)) Log.d("Gree scan reply from $host: $mac, firmware ${dev.ver}")
             discovered(host, mac, dev.name ?: mac, ap)
         }
     }

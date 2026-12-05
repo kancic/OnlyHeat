@@ -2,6 +2,7 @@ package ancic.karim.onlyheat
 
 import ancic.karim.onlyheat.data.HeatRepository
 import ancic.karim.onlyheat.data.Home
+import ancic.karim.onlyheat.data.Log
 import ancic.karim.onlyheat.data.Room
 import ancic.karim.onlyheat.data.attempt
 import ancic.karim.onlyheat.data.deg
@@ -113,7 +114,7 @@ private class WidgetState(val key: String?, val home: Home?)
 private suspend fun fetch(): WidgetState {
     val key = savedAuthKey(KoinPlatform.getKoin().get()) ?: return WidgetState(null, null)
     val home = attempt { repo.home(key) }
-        .onFailure { android.util.Log.w("OnlyHeat", "widget refresh failed", it) }
+        .onFailure { Log.w("widget refresh failed", it) }
         .getOrNull()
     return WidgetState(key, home)
 }
@@ -312,7 +313,7 @@ class StepTarget : ActionCallback {
                 if (kept != null && kept.target != target) report(keptMessage(kept))
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                android.util.Log.w("OnlyHeat", "widget write failed", e)
+                Log.w("widget write failed", e)
                 report(listOfNotNull(parameters[RoomName], context.getString(R.string.widget_write_failed)).joinToString(": "))
             }
             if (!stillOurs()) return@withContext

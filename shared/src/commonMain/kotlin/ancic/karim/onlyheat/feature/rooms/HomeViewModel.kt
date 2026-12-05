@@ -3,6 +3,7 @@ package ancic.karim.onlyheat.feature.rooms
 import ancic.karim.onlyheat.data.AuthExpired
 import ancic.karim.onlyheat.data.Boost
 import ancic.karim.onlyheat.data.HeatRepository
+import ancic.karim.onlyheat.data.Log
 import ancic.karim.onlyheat.data.SETTLE
 import ancic.karim.onlyheat.data.Home
 import ancic.karim.onlyheat.data.OperationNotice
@@ -24,7 +25,6 @@ import ancic.karim.onlyheat.data.loadBoosts
 import ancic.karim.onlyheat.data.loadOperationNotices
 import ancic.karim.onlyheat.data.loadWatch
 import ancic.karim.onlyheat.data.loadWriteNotices
-import ancic.karim.onlyheat.data.log
 import ancic.karim.onlyheat.data.noticeSession
 import ancic.karim.onlyheat.data.nowSeconds
 import ancic.karim.onlyheat.data.putBoost
@@ -95,7 +95,7 @@ internal class HomeViewModel(
         if (updateProgress != null) return
         updateProgress = 0f
         scope.launch { // like the writes: finishes even if the user leaves meanwhile
-            attempt { installUpdate(u) { updateProgress = it } }.onFailure { log("update download failed", it) }
+            attempt { installUpdate(u) { updateProgress = it } }.onFailure { Log.w("update download failed", it) }
             updateProgress = null
         }
     }
@@ -246,7 +246,7 @@ internal class HomeViewModel(
         if (!force && recent) return@withLock
         if (!recent) weather = null
         weather = attempt { repo.weather(key) }
-            .onFailure { log("weather failed", it) }
+            .onFailure { Log.w("weather failed", it) }
             .getOrNull()
         weatherAt = weatherClock.markNow()
     }

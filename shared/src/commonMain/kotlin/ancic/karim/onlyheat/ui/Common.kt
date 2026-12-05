@@ -2,6 +2,7 @@ package ancic.karim.onlyheat.ui
 
 import ancic.karim.onlyheat.data.ApiException
 import ancic.karim.onlyheat.data.ControllerUnreachable
+import ancic.karim.onlyheat.data.Log
 import ancic.karim.onlyheat.data.NoApiPin
 import ancic.karim.onlyheat.data.TvNeedsPairing
 import ancic.karim.onlyheat.data.TvUnreachable
@@ -9,7 +10,6 @@ import ancic.karim.onlyheat.data.Room
 import ancic.karim.onlyheat.data.ServerUnreachable
 import ancic.karim.onlyheat.data.WrongDashboardPin
 import ancic.karim.onlyheat.data.deg
-import ancic.karim.onlyheat.data.log
 import ancic.karim.onlyheat.res.*
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.tween
@@ -117,8 +117,7 @@ suspend fun keptMessage(kept: Room): String {
 
 /** User-facing text for a failure. Server texts are English-only; the API ignores `lang`. */
 internal suspend fun errorText(e: Throwable): String {
-    log("showing error to user", e)
-    return when (e) {
+    val known = when (e) {
         is ApiException -> e.message ?: getString(Res.string.failed)
         is ServerUnreachable -> getString(Res.string.server_unreachable)
         is ControllerUnreachable -> getString(Res.string.schedule_unreachable)
@@ -126,8 +125,10 @@ internal suspend fun errorText(e: Throwable): String {
         is NoApiPin -> getString(Res.string.no_api_pin)
         is TvUnreachable -> getString(Res.string.tv_unreachable)
         is TvNeedsPairing -> getString(Res.string.tv_pair_again)
-        else -> getString(Res.string.failed)
+        else -> null
     }
+    if (known != null) Log.w("Showing error to user", e) else Log.e("Showing unexpected error to user", e)
+    return known ?: getString(Res.string.failed)
 }
 
 @Composable
