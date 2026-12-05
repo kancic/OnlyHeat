@@ -16,6 +16,8 @@ local.properties
 # Kotlin Multiplatform
 build/
 .kotlin/
+# Kotlin's SwiftPM import (Sentry Cocoa)
+.swiftpm-locks/
 *.hprof
 
 # iOS / Xcode
@@ -29,3 +31,6 @@ iosApp/OnlyHeat/Info.plist
 
 # Captured vendor dashboard/cloud snapshots (third-party code, keep local)
 docs/*-snapshot-*/
+
+# Written by release.yml so Sentry can match the APK to its R8 mapping
+app/src/release/assets/sentry-debug-meta.properties
