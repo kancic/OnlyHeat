@@ -5,7 +5,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.Json
+import ancic.karim.onlyheat.data.json
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -47,15 +48,15 @@ class GreeCloudTest {
 
     @Test
     fun bindDevSignsEachDeviceAfterTheAccount() {
-        val dev = Json.parseToJsonElement("""{"t":"dev","mac":"f4911ed454bb","mid":"10001","vender":"1","brand":"gree","ver":"V1.2.1"}""").jsonObject
+        val dev = json.decodeFromString<GreeReply>("""{"t":"dev","mac":"f4911ed454bb","mid":"10001","vender":"1","brand":"gree","ver":"V1.2.1"}""")
         val (entry, extra) = bindDevEntry(JsonPrimitive(7), "f4911ed454bb", "k3y", dev, "home")
         val body = accountBody(r, {
-            mapOf("token" to JsonPrimitive("tok"), "uid" to JsonPrimitive(42), "devs" to JsonArray(listOf(entry)))
+            mapOf("token" to JsonPrimitive("tok"), "uid" to JsonPrimitive(42), "devs" to json.encodeToJsonElement(listOf(entry)))
         }, listOf("token", "uid"), extra)
         assertEquals("f886bda68bd9984722d9ee9dcd66249d", body["datVc"]!!.jsonPrimitive.content)
-        assertEquals("7", entry["homeId"].toString())
-        assertEquals("home", entry["ssid"]!!.jsonPrimitive.content)
-        assertEquals("f4911ed454bb", entry["name"]!!.jsonPrimitive.content) // no name in the scan reply: its MAC
+        assertEquals("7", entry.homeId.toString())
+        assertEquals("home", entry.ssid)
+        assertEquals("f4911ed454bb", entry.name) // no name in the scan reply: its MAC
     }
 
     @Test
@@ -98,7 +99,7 @@ class GreeCloudTest {
     @Test
     fun cloudCidCanIdentifyAReplyWithAnInternalMac() {
         val ac = CloudAc("7cb8e6440000", "7cb8e6440000", "k", "V3.2.M")
-        fun matches(reply: String) = ac.matchesReply(Json.parseToJsonElement(reply).jsonObject)
+        fun matches(reply: String) = ac.matchesReply(json.decodeFromString(reply))
 
         assertTrue(matches("""{"mac":"000000221859","cid":"7CB8E6440000"}"""))
         assertTrue(matches("""{"mac":"7cb8e6440000","cid":"1234567890"}"""))

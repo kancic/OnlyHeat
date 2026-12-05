@@ -8,6 +8,7 @@ import io.ktor.client.plugins.cookies.HttpCookies
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
 import io.ktor.http.parameters
@@ -20,13 +21,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.Serializable
 import kotlin.time.Duration.Companion.minutes
 
 
 // The controller's own web dashboard (PHP on a Raspberry Pi), reachable from its Wi-Fi or the home Wi-Fi it is on.
 // There is no JSON read endpoint for the schedule, so it is parsed from the /scheduler page.
+
+/** What the dashboard's AJAX endpoints answer. */
+@Serializable internal class AjaxReply(val type: Loose = null, val message: Loose = null)
+
+/** A non-JSON answer (HTML error or login page) reads as null. */
+private suspend fun HttpResponse.ajaxReply() = if (status.isSuccess()) attempt { json.decodeFromString<AjaxReply>(bodyAsText()) }.getOrNull() else null
 
 /** [day] is "0" for every day, otherwise "Mon".."Sun". Times are "HH:mm". */
 data class ScheduleEntry(val roomId: String, val day: String, val start: String, val end: String, val target: Double)
@@ -103,7 +109,7 @@ class LocalApi(
             pin.forEachIndexed { i, c -> append("loginInput${i + 1}", c.toString()) }
         })
         check(response.status.isSuccess())
-        if (Json.parseToJsonElement(response.bodyAsText()).jsonObject.str("type") != "success") throw WrongDashboardPin()
+        if (json.decodeFromString<AjaxReply>(response.bodyAsText()).type != "success") throw WrongDashboardPin()
         return name
     }
 
@@ -131,11 +137,10 @@ class LocalApi(
                 append("scheduleTarget[]", if (it.roomId == "0") "" else fmt(it.target))
             }
         })
-        // A non-JSON answer (HTML error or login page) is a failed save too.
-        val result = if (response.status.isSuccess()) attempt { Json.parseToJsonElement(response.bodyAsText()).jsonObject }.getOrNull() else null
+        val result = response.ajaxReply()
         // Clearing the schedule is answered {"type":"warning","message":"No data sent, schedule disabled."}.
-        val cleared = entries.isEmpty() && result?.str("type") == "warning"
-        if (result?.str("type") != "success" && !cleared) throw ApiException(result?.str("message") ?: "Save failed")
+        val cleared = entries.isEmpty() && result?.type == "warning"
+        if (result?.type != "success" && !cleared) throw ApiException(result?.message ?: "Save failed")
         // Stored. A failed read-back must not report the save as failed.
         attempt { readSchedule(base) }.onFailure { log("schedule read-back failed", it) }.getOrNull()
     }
@@ -152,8 +157,8 @@ class LocalApi(
         val response = submitForm("http://${it.host}/include/ajax/change-auto-update.php", parameters {
             append("autoUpdate", if (on) "1" else "0")
         })
-        val result = if (response.status.isSuccess()) attempt { Json.parseToJsonElement(response.bodyAsText()).jsonObject }.getOrNull() else null
-        if (result?.str("type") != "success") throw ApiException(result?.str("message") ?: "Save failed")
+        val result = response.ajaxReply()
+        if (result?.type != "success") throw ApiException(result?.message ?: "Save failed")
     }
 
     /** Sends one reboot. Either path can confirm recovery once it has observed a loss. */

@@ -30,8 +30,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
+import ancic.karim.onlyheat.data.json
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -199,6 +198,8 @@ class AcTest {
         assertFalse(Gree.confirms(reply("""{"t":"res","r":400,"opt":["Pow","SetTem"],"val":[1,25]}"""), sent))
         assertFalse(Gree.confirms(reply("""{"t":"res","r":200,"opt":["Pow","SetTem"],"p":[1,25],"val":[1,26]}"""), sent))
         assertFalse(Gree.confirms(reply("""{"t":"res","r":200,"opt":["Pow"],"val":[1]}"""), sent))
+        // An odd array field doesn't drop the rest of a reply.
+        assertTrue(Gree.confirms(reply("""{"t":"res","r":200,"opt":["SetTem","Pow"],"p":[25,1],"dat":""}"""), sent))
     }
 
     @Test
@@ -517,7 +518,7 @@ class AcTest {
     }
 
     private val ac = LinkedAc("gree", "f4911ed454bb", "192.168.100.53", "w7Yz|0Bc3")
-    private fun reply(json: String) = Json.parseToJsonElement(json).jsonObject
+    private fun reply(text: String) = json.decodeFromString<GreeReply>(text)
 
     private inline fun withSettings(block: (PreferencesSettings) -> Unit) {
         val node = Preferences.userRoot().node("onlyheat-test-${UUID.randomUUID()}")

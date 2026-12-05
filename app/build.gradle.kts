@@ -1,3 +1,4 @@
+// Keep plugins and dependencies sorted alphabetically.
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -46,9 +47,9 @@ android {
 }
 
 dependencies {
-    implementation(project(":shared"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.glance.appwidget)
-    implementation(libs.work.runtime)
     implementation(libs.koin.android)
+    implementation(libs.work.runtime)
+    implementation(project(":shared"))
 }

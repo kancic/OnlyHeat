@@ -1,11 +1,13 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
 
+// Keep plugins and dependencies sorted alphabetically.
 plugins {
-    alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.android.kmp.library)
-    alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.compose.multiplatform)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.multiplatform)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.room3)
 }
@@ -35,27 +37,27 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
-            implementation(libs.compose.ui)
-            implementation(libs.navigationevent.compose)
             api(libs.compose.material3) // ColorScheme is in App()'s signature
             implementation(libs.compose.resources)
+            implementation(libs.compose.runtime)
+            implementation(libs.compose.ui)
             implementation(libs.compose.ui.tooling.preview)
+            implementation(libs.koin.compose.viewmodel)
+            api(libs.koin.core) // initKoin() takes a KoinAppDeclaration
+            implementation(libs.kotlinx.datetime)
+            implementation(libs.kotlinx.serialization.json)
             implementation(libs.ktor.client.core)
             implementation(libs.ktor.client.logging)
             implementation(libs.ktor.network)
-            implementation(libs.kotlinx.serialization.json)
-            api(libs.settings) // in the signatures the Android worker and widget call
-            implementation(libs.navigation3.ui)
-            implementation(libs.kotlinx.datetime)
             implementation(libs.lifecycle.runtime.compose)
             implementation(libs.lifecycle.viewmodel.compose)
             implementation(libs.lifecycle.viewmodel.navigation3)
+            implementation(libs.navigation3.ui)
+            implementation(libs.navigationevent.compose)
             implementation(libs.room3.runtime)
+            api(libs.settings) // in the signatures the Android worker and widget call
             implementation(libs.sqlite.bundled)
-            api(libs.koin.core) // initKoin() takes a KoinAppDeclaration
-            implementation(libs.koin.compose.viewmodel)
         }
         androidMain.dependencies { implementation(libs.ktor.client.okhttp) }
         named("desktopMain").dependencies {

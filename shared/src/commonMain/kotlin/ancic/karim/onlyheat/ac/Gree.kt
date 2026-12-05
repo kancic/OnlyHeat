@@ -1,7 +1,9 @@
 package ancic.karim.onlyheat.ac
 
+import ancic.karim.onlyheat.data.Loose
+import ancic.karim.onlyheat.data.LooseList
+import ancic.karim.onlyheat.data.json
 import ancic.karim.onlyheat.data.log
-import ancic.karim.onlyheat.data.str
 import com.russhwolf.settings.Settings
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.BoundDatagramSocket
@@ -27,7 +29,14 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
-import kotlinx.serialization.json.*
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.time.Duration
@@ -124,8 +133,22 @@ internal suspend fun <T : Any> udpExchange(
     }
 }
 
+
+/** A module's decrypted reply: dev (scan), bindok, dat (status) or res (cmd). Loose: modules differ in types. */
+@Serializable
+internal data class GreeReply(
+    val t: Loose = null, val r: Loose = null, val mac: Loose = null, val sub: Loose = null, val cid: Loose = null,
+    val key: Loose = null, val name: Loose = null, val ver: Loose = null,
+    val mid: Loose = null, val vender: Loose = null, val brand: Loose = null, val catalog: Loose = null,
+    val dat: LooseList = null, val opt: LooseList = null, val p: LooseList = null,
+    @SerialName("val") val values: LooseList = null,
+)
+
+/** Joins a reset module to the home Wi-Fi, sent on its own Wi-Fi. */
+@Serializable private class WlanRequest(val psw: String, val ssid: String, val t: String = "wlan", val host: String)
+
 /** The "t" of the module's reply to [request]: scan → dev, bind → bindok, status → dat, cmd → res. */
-internal fun greeReplyType(request: JsonObject) = when (request.str("t")) {
+internal fun greeReplyType(request: JsonObject) = when ((request["t"] as? JsonPrimitive)?.content) {
     "scan" -> "dev"
     "bind" -> "bindok"
     "status" -> "dat"
@@ -143,27 +166,26 @@ internal object Gree : AcProtocol {
     private val modes = mapOf(AcMode.Auto to 0, AcMode.Cool to 1, AcMode.Dry to 2, AcMode.Fan to 3, AcMode.Heat to 4)
     private val fans = mapOf(AcFan.Auto to 0, AcFan.Low to 1, AcFan.Medium to 3, AcFan.High to 5) // Gree has 5 speeds
 
-    private fun packFor(mac: String, pack: JsonObject, key: String) = buildJsonObject {
-        put("cid", "app"); put("i", if (key == GENERIC_KEY) 1 else 0); put("t", "pack"); put("uid", 0); put("tcid", mac)
-        put("pack", greeEncrypt(pack.toString(), key))
-    }.toString()
+    private fun packFor(mac: String, pack: JsonObject, key: String) = json.encodeToString(
+        Envelope(cid = "app", i = if (key == GENERIC_KEY) 1 else 0, uid = JsonPrimitive(0), tcid = mac, pack = greeEncrypt(pack.toString(), key)),
+    )
 
-    private fun unpack(reply: String, key: String): JsonObject? = runCatching {
-        Json.parseToJsonElement(greeDecrypt(Json.parseToJsonElement(reply).jsonObject.str("pack")!!, key)).jsonObject
+    internal fun unpack(reply: String, key: String): GreeReply? = runCatching {
+        json.decodeFromString<GreeReply>(greeDecrypt(json.decodeFromString<Packed>(reply).pack!!, key))
     }.getOrNull()
 
     // UDP: a request or its reply can get lost. Every message here is safe to repeat (commands set absolute values).
     // Filter by reply type and any additional checks the caller supplies.
     private suspend fun request(
         host: String, mac: String, key: String, pack: JsonObject,
-        accept: (JsonObject) -> Boolean = { true }, isCurrent: () -> Boolean = { true },
-    ): JsonObject {
+        accept: (GreeReply) -> Boolean = { true }, isCurrent: () -> Boolean = { true },
+    ): GreeReply {
         val message = packFor(mac, pack, key)
         val want = greeReplyType(pack)
         repeat(2) {
             val reply = try {
                 udpExchange(listOf(host), PORT, message, 2.seconds, first = true, isCurrent = isCurrent) { r ->
-                    unpack(r, key)?.takeIf { it.str("t") == want && accept(it) }
+                    unpack(r, key)?.takeIf { it.t == want && accept(it) }
                 }.firstOrNull()?.second
             } catch (e: IOException) {
                 currentCoroutineContext().ensureActive()
@@ -176,8 +198,8 @@ internal object Gree : AcProtocol {
 
     /** [ac] on the home network, or through the Gree+ account once [withAc] gave up on that. */
     private suspend fun request(
-        ac: LinkedAc, pack: JsonObject, accept: (JsonObject) -> Boolean = { true }, isCurrent: () -> Boolean = { true },
-    ): JsonObject =
+        ac: LinkedAc, pack: JsonObject, accept: (GreeReply) -> Boolean = { true }, isCurrent: () -> Boolean = { true },
+    ): GreeReply =
         if (ac.viaCloud) greeCloudRequest(cloudSettings, ac.mac, pack, isCurrent).takeIf(accept) ?: throw AcUnreachable()
         else request(ac.host, ac.mac, ac.secret, pack, accept, isCurrent)
 
@@ -188,22 +210,22 @@ internal object Gree : AcProtocol {
 
     private val logged = mutableSetOf<String>()
 
-    internal fun discoveryReply(reply: String, expectedMac: String? = null): JsonObject? =
+    internal fun discoveryReply(reply: String, expectedMac: String? = null): GreeReply? =
         unpack(reply, GENERIC_KEY)?.takeIf {
-            it.str("t") == "dev" && (expectedMac == null || it.str("mac").equals(expectedMac, ignoreCase = true))
+            it.t == "dev" && (expectedMac == null || it.mac.equals(expectedMac, ignoreCase = true))
         }
 
     // Asks each address directly: some units ignore broadcast scans.
     override suspend fun scan(hosts: List<String>): List<FoundAc> {
         val wifi = currentWifi()
         val replies = udpExchange(hosts, PORT, """{"t":"scan"}""", 3.seconds) { r ->
-            discoveryReply(r)?.let { dev -> dev.str("mac")?.let { dev to it } }
+            discoveryReply(r)?.let { dev -> dev.mac?.let { dev to it } }
         }
         val ap = wifi?.takeIf { it == currentWifi() }?.let { (ssid, bssid) -> hotspot(ssid, bssid) }
         return replies.map { (host, reply) ->
             val (dev, mac) = reply
-            if (logged.add(mac)) log("Gree scan reply from $host: $mac, firmware ${dev.str("ver")}")
-            discovered(host, mac, dev.str("name") ?: mac, ap)
+            if (logged.add(mac)) log("Gree scan reply from $host: $mac, firmware ${dev.ver}")
+            discovered(host, mac, dev.name ?: mac, ap)
         }
     }
 
@@ -217,12 +239,12 @@ internal object Gree : AcProtocol {
     override suspend fun joinWifi(found: FoundAc, ssid: String, password: String) {
         if (!found.needsWifi || found.ssid == null || found.bssid == null) throw AcUnreachable()
         // The module may leave its hotspot before its reply goes out.
-        val message = buildJsonObject {
-            put("psw", password); put("ssid", ssid); put("t", "wlan")
+        val message = json.encodeToString(WlanRequest(
+            psw = password, ssid = ssid,
             // Without a dispatcher the module never comes online in the Gree cloud, and only a reset fixes that.
             // Signed out: Europe, the only region sign-in uses, so signing in later still works.
-            put("host", greeDispatcher(greeAccount(cloudSettings)?.region ?: GREE_REGION))
-        }.toString()
+            host = greeDispatcher(greeAccount(cloudSettings)?.region ?: GREE_REGION),
+        ))
         val reply = exchangeOnWifi(found, AP_PASSWORD, PORT, message)
         if (reply != null && !wifiAccepted(reply)) throw AcUnreachable()
     }
@@ -239,12 +261,12 @@ internal object Gree : AcProtocol {
 
     /** The module answers {"t":"ret","r":200,…}; a reply without "r" counts as accepted. */
     internal fun wifiAccepted(reply: String) = runCatching {
-        Json.parseToJsonElement(reply).jsonObject["r"]?.jsonPrimitive?.intOrNull?.let { it == 200 } ?: true
+        json.decodeFromString<GreeReply>(reply).r?.toIntOrNull()?.let { it == 200 } ?: true
     }.getOrDefault(false)
 
     override suspend fun bind(found: FoundAc): LinkedAc {
         val r = request(found.host, found.mac, GENERIC_KEY, buildJsonObject { put("mac", found.mac); put("t", "bind"); put("uid", 0) })
-        return LinkedAc(id, found.mac, found.host, r.str("key") ?: throw AcUnreachable())
+        return LinkedAc(id, found.mac, found.host, r.key ?: throw AcUnreachable())
     }
 
     override suspend fun addToCloud(ac: LinkedAc): Boolean {
@@ -261,7 +283,7 @@ internal object Gree : AcProtocol {
             put("t", "status"); put("mac", ac.mac); putJsonArray("cols") { listOf("Pow", "Mod", "SetTem", "WdSpd").forEach { add(it) } }
         })
         // An odd reply counts as no reply, so withAc and apply's read-back still recover.
-        val v = (r["dat"] as? JsonArray)?.map { (it as? JsonPrimitive)?.intOrNull ?: throw AcUnreachable() }
+        val v = r.dat?.map { it?.toIntOrNull() ?: throw AcUnreachable() }
             ?.takeIf { it.size >= 4 } ?: throw AcUnreachable()
         if (v[0] !in 0..1 || v[3] !in 0..5) throw AcUnreachable()
         return AcState(
@@ -282,14 +304,12 @@ internal object Gree : AcProtocol {
         change.fan?.let { put("WdSpd", fans.getValue(it)) }
     }
 
-    internal fun confirms(reply: JsonObject, sent: Map<String, Int>): Boolean {
-        if (reply.str("t") != "res" || (reply["r"] as? JsonPrimitive)?.intOrNull != 200) return false
-        val options = reply["opt"] as? JsonArray ?: return false
-        val values = (reply["val"] ?: reply["p"]) as? JsonArray ?: return false
+    internal fun confirms(reply: GreeReply, sent: Map<String, Int>): Boolean {
+        if (reply.t != "res" || reply.r?.toIntOrNull() != 200) return false
+        val options = reply.opt ?: return false
+        val values = reply.values ?: reply.p ?: return false
         if (options.size != values.size) return false
-        val actual = options.zip(values).associate { (option, value) ->
-            (option as? JsonPrimitive)?.content to (value as? JsonPrimitive)?.intOrNull
-        }
+        val actual = options.zip(values).associate { (option, value) -> option to value?.toIntOrNull() }
         return sent.all { (key, value) -> actual[key] == value }
     }
 

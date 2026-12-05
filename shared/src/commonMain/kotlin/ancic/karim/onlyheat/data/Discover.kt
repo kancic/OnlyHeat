@@ -19,8 +19,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.Serializable
 
 
 /** This device's IPv4 addresses on Wi-Fi/Ethernet (never mobile data or VPN), with their prefix length. */
@@ -180,8 +179,10 @@ internal suspend fun HttpClient.findNamedDashboards(found: (DashboardTarget, Str
  *  login; newer firmware needs a logged-in session, which [LocalApi] uses to remember it ([knownWifiName]). */
 internal suspend fun HttpClient.wifiName(host: String): String? = attempt {
     val reply = post("http://$host/include/ajax/check-wifi-status.php") { timeout { requestTimeoutMillis = 3_000 } }
-    Json.parseToJsonElement(reply.bodyAsText()).jsonObject.str("wifiSSID")
+    json.decodeFromString<WifiStatus>(reply.bodyAsText()).wifiSSID
 }.getOrNull()
+
+@Serializable private class WifiStatus(val wifiSSID: Loose = null)
 
 internal suspend fun <T> probeHosts(hosts: List<String>, probe: suspend (String) -> T): List<T> = coroutineScope {
     // Acquire a slot before Ktor starts the timeout, just below OkHttp's 64-request limit. Most of a /24 never

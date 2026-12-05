@@ -22,15 +22,15 @@ import io.ktor.utils.io.core.writeFully
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.serializer
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -41,24 +41,26 @@ import kotlin.uuid.Uuid
 // Used to turn the TV on and switch it to the building's door camera channel.
 // ponytail: Sony only; LG (webOS openChannel) is the next brand if anyone asks.
 
+@Serializable
 data class SonyTv(
-    val host: String, val model: String, val mac: String? = null,
+    val host: String, val model: String = "", val mac: String? = null,
     val channelUri: String? = null, val channelName: String? = null,
 )
 
 data class TvChannel(val uri: String, val title: String, val number: String)
 
-// No serialization plugin in :shared: stored as plain JSON by hand.
-private fun SonyTv.encode() = buildJsonObject {
-    put("host", host); put("model", model); put("mac", mac); put("channelUri", channelUri); put("channelName", channelName)
-}.toString()
+private fun SonyTv.encode() = json.encodeToString(this)
 
-private fun decodeTv(value: String?) = value?.let {
-    runCatching {
-        val o = Json.parseToJsonElement(it).jsonObject
-        SonyTv(o.str("host")!!, o.str("model").orEmpty(), o.str("mac"), o.str("channelUri"), o.str("channelName"))
-    }.getOrNull()
-}
+private fun decodeTv(value: String?) = value?.let { runCatching { json.decodeFromString<SonyTv>(it) }.getOrNull() }
+
+// What the TV's methods answer; only the fields read here.
+@Serializable private class InterfaceInfo(val productCategory: Loose = null, val productName: Loose = null, val modelName: Loose = null)
+@Serializable private class Nic(val hwAddr: Loose = null, val ipAddrV4: Loose = null)
+@Serializable private class Source(val source: Loose = null)
+@Serializable private class Content(val uri: Loose = null, val title: Loose = null, val dispNum: Loose = null)
+@Serializable private class PowerStatus(val status: Loose = null)
+@Serializable private class RpcRequest(val method: String, val id: Int, val version: String, val params: JsonArray)
+@Serializable private class RpcReply(val result: JsonArray? = null, val error: LooseList = null)
 
 class TvUnreachable : Exception("TV did not answer")
 class WrongTvPin : Exception("TV refused the PIN")
@@ -127,9 +129,9 @@ class SonyTvRepository(private val settings: Settings) {
     /** Every Sony TV on this Wi-Fi, as it answers. */
     suspend fun find(): List<SonyTv> = client(connectMs = 1_500) {
         probeHosts(lanHosts()) { host ->
-            attempt { rpc(host, "system", "getInterfaceInformation").result() }.getOrNull()
-                ?.takeIf { it.str("productCategory") == "tv" }
-                ?.let { SonyTv(host, listOfNotNull(it.str("productName"), it.str("modelName")).joinToString(" ")) }
+            attempt { rpc(host, "system", "getInterfaceInformation").result<InterfaceInfo>() }.getOrNull()
+                ?.takeIf { it.productCategory == "tv" }
+                ?.let { SonyTv(host, listOfNotNull(it.productName, it.modelName).joinToString(" ")) }
         }.filterNotNull()
     }
 
@@ -162,22 +164,22 @@ class SonyTvRepository(private val settings: Settings) {
     /** Each network card of [host]: its MAC and IPv4 (none while unused). */
     private suspend fun HttpClient.interfaces(host: String) =
         rpc(host, "system", "getNetworkSettings", param = buildJsonObject { put("netif", "") })
-            .resultArray().mapNotNull { n -> n.jsonObject.let { o -> o.str("hwAddr")?.let { it to o.str("ipAddrV4") } } }
+            .results<Nic>().mapNotNull { n -> n.hwAddr?.let { it to n.ipAddrV4 } }
 
     /** The channels of each tuner (antenna, cable, satellite) in the TV's own order. */
     suspend fun channels(tv: SonyTv): List<TvChannel> = client {
         val host = tv.host
         val sources = rpc(host, "avContent", "getSourceList", param = buildJsonObject { put("scheme", "tv") })
-            .orPairing().resultArray().mapNotNull { it.jsonObject.str("source") }
+            .orPairing().results<Source>().mapNotNull { it.source }
         sources.flatMap { source ->
             buildList {
                 var start = 0 // counts every entry, also those without a uri that aren't kept
                 while (true) { // pages of up to 200
                     val page = rpc(host, "avContent", "getContentList", "1.5",
                         param = buildJsonObject { put("uri", source); put("stIdx", start); put("cnt", 200) },
-                    ).resultArray().map { it.jsonObject }
+                    ).results<Content>()
                     start += page.size
-                    page.forEach { c -> add(TvChannel(c.str("uri") ?: return@forEach, c.str("title").orEmpty(), c.str("dispNum").orEmpty())) }
+                    page.forEach { c -> add(TvChannel(c.uri ?: return@forEach, c.title.orEmpty(), c.dispNum.orEmpty())) }
                     if (page.size < 200) break
                 }
             }
@@ -208,15 +210,15 @@ class SonyTvRepository(private val settings: Settings) {
         // Waking up, or coming from an app or HDMI, the TV takes the channel but the tuner shows black: tune again
         // once it's settled. Seen on the KD-55XH9077: the first press was black, a second one showed the camera.
         // ponytail: fixed 3 s; lengthen if a slower TV still shows black.
-        val tunerWarm = wasOn && attempt { playing.result().str("source")?.startsWith("tv:") == true }.getOrDefault(false)
+        val tunerWarm = wasOn && attempt { playing.result<Source>().source?.startsWith("tv:") == true }.getOrDefault(false)
         repeat(if (tunerWarm) 1 else 2) { i ->
             if (i > 0) delay(3_000)
-            rpc(tv.host, "avContent", "setPlayContent", param = buildJsonObject { put("uri", uri) }).orPairing().result()
+            rpc(tv.host, "avContent", "setPlayContent", param = buildJsonObject { put("uri", uri) }).orPairing().result<JsonElement>()
         }
     }
 
     private suspend fun HttpClient.power(host: String) =
-        attempt { rpc(host, "system", "getPowerStatus").result().str("status") }.getOrNull()
+        attempt { rpc(host, "system", "getPowerStatus").result<PowerStatus>().status }.getOrNull()
 
     private suspend fun <T : Any> waitFor(seconds: Int, check: suspend () -> T?): T? {
         val end = TimeSource.Monotonic.markNow() + seconds.seconds
@@ -232,7 +234,7 @@ class SonyTvRepository(private val settings: Settings) {
         return rpc(host, "accessControl", "actRegister", params = params, pin = pin)
     }
 
-    private class Reply(val code: Int?, val body: JsonObject, val cookie: String?)
+    private class Reply(val code: Int?, val body: String, val result: JsonArray?, val cookie: String?)
 
     private suspend fun HttpClient.rpc(
         host: String, service: String, method: String, version: String = "1.0",
@@ -242,11 +244,12 @@ class SonyTvRepository(private val settings: Settings) {
         val response = post("http://$host/sony/$service") {
             if (pin != null) basicAuth("", pin)
             else (settings.getStringOrNull(authKey(host)) ?: settings.getStringOrNull(TV_AUTH))?.let { header(HttpHeaders.Cookie, "auth=$it") }
-            setBody(buildJsonObject { put("method", method); put("id", 1); put("version", version); put("params", params) }.toString())
+            setBody(json.encodeToString(RpcRequest(method, 1, version, params)))
         }
-        val body = Json.parseToJsonElement(response.bodyAsText()).jsonObject
-        val code = body["error"]?.jsonArray?.firstOrNull()?.jsonPrimitive?.int
-        return Reply(code, body, response.setCookie().firstOrNull { it.name == "auth" }?.value)
+        val body = response.bodyAsText()
+        val reply = json.decodeFromString<RpcReply>(body)
+        val code = reply.error?.firstOrNull()?.toIntOrNull() // [code, "message"]
+        return Reply(code, body, reply.result, response.setCookie().firstOrNull { it.name == "auth" }?.value)
     }
 
     // Per TV, so pairing another one that's then cancelled keeps the saved TV's cookie. TV_AUTH: from before, one for all.
@@ -255,9 +258,9 @@ class SonyTvRepository(private val settings: Settings) {
     private fun Reply.failure() = Exception("TV error $code: $body")
     private fun Reply.orPairing() = apply { if (code == 401 || code == 403) throw TvNeedsPairing() }
     // "result" is [ ] (nothing), [ {…} ] (one object: getPowerStatus) or [ [ {…}, … ] ] (a list: getContentList).
-    private fun Reply.first() = (body["result"] ?: throw failure()).jsonArray.firstOrNull()
-    private fun Reply.resultArray() = first()?.jsonArray ?: JsonArray(emptyList())
-    private fun Reply.result() = first()?.jsonObject ?: JsonObject(emptyMap())
+    private fun Reply.first() = (result ?: throw failure()).firstOrNull()
+    private inline fun <reified T> Reply.results(): List<T> = json.decodeFromJsonElement(ObjectsSerializer(serializer<T>()), first() ?: JsonNull)
+    private inline fun <reified T> Reply.result(): T = json.decodeFromJsonElement(first() ?: JsonObject(emptyMap()))
 }
 
 /** The magic packet: six 0xFF, then the MAC sixteen times. */

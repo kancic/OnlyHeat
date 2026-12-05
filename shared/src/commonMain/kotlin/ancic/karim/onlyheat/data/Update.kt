@@ -3,10 +3,7 @@ package ancic.karim.onlyheat.data
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.Serializable
 
 // Releases are built by .github/workflows/release.yml when a v* tag is pushed.
 private const val LATEST = "https://api.github.com/repos/kancic/OnlyHeat/releases/latest"
@@ -16,10 +13,15 @@ data class Update(val version: String, val urls: List<String>)
 
 /** The latest release if it's newer than [current] (e.g. "1.2.0"), else null. Throws when GitHub can't be reached. */
 suspend fun checkUpdate(current: String): Update? = HttpClient().use { http ->
-    val release = Json.parseToJsonElement(http.get(LATEST).bodyAsText()).jsonObject
-    val version = release.getValue("tag_name").jsonPrimitive.content.removePrefix("v")
+    val release = json.decodeFromString<Release>(http.get(LATEST).bodyAsText())
+    val version = release.tag_name.removePrefix("v")
     if (!isNewer(version, current)) return null
-    Update(version, release.getValue("assets").jsonArray.map { it.jsonObject.getValue("browser_download_url").jsonPrimitive.content })
+    Update(version, release.assets.map { it.browser_download_url })
+}
+
+@Suppress("PropertyName") // GitHub's names
+@Serializable private class Release(val tag_name: String, val assets: List<Asset>) {
+    @Serializable class Asset(val browser_download_url: String)
 }
 
 internal fun isNewer(version: String, than: String): Boolean {

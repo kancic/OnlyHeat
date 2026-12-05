@@ -1,8 +1,11 @@
 package ancic.karim.onlyheat.ac
 
+import ancic.karim.onlyheat.data.Loose
+import ancic.karim.onlyheat.data.Objects
 import ancic.karim.onlyheat.data.attempt
+import ancic.karim.onlyheat.data.bool
+import ancic.karim.onlyheat.data.json
 import ancic.karim.onlyheat.data.log
-import ancic.karim.onlyheat.data.str
 import com.russhwolf.settings.Settings
 import io.ktor.client.HttpClient
 import io.ktor.client.request.header
@@ -16,6 +19,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -49,12 +53,42 @@ private const val GREE_CLOUD = "gree.cloud"
 internal const val GREE_REGION = "eu"
 
 /** One AC on the account. [module]: its Wi-Fi module's MAC, which the cloud addresses. [ver]: the module's protocol. */
-internal data class CloudAc(val mac: String, val module: String, val key: String, val ver: String?)
+@Serializable
+internal data class CloudAc(val mac: String, val module: String, val key: String, val ver: String? = null)
 
+/** Kept in settings as JSON. */
+@Serializable
 internal data class GreeAccount(
     val region: String, val user: String, val uid: JsonPrimitive, val token: String, val acs: List<CloudAc>,
-    val sessionId: String?,
+    val sessionId: String? = null,
 )
+
+// The account API's replies (decrypted); only the fields read here.
+@Serializable private class EncryptedReply(val enRes: Loose = null)
+@Serializable private class AccountStatus(val r: Loose = null, val msg: Loose = null)
+@Serializable private class LoginReply(val uid: JsonPrimitive? = null, val token: Loose = null, val data: JsonElement? = null)
+@Serializable private class HomesReply(val home: Objects<HomeEntry> = emptyList())
+@Serializable private class HomeEntry(val id: JsonPrimitive? = null)
+@Serializable private class RoomsReply(val rooms: Objects<RoomDevs> = emptyList())
+@Serializable private class RoomDevs(val devs: Objects<Dev> = emptyList())
+@Serializable private class Dev(val mac: Loose = null, val pmac: Loose = null, val key: Loose = null, val ver: Loose = null)
+@Serializable private class OnlineReply(val online: Objects<Online> = emptyList())
+@Serializable private class Online(val mac: Loose = null, val svr: Loose = null, val isSSL: Loose = null)
+@Serializable private class ApiBlock(val appId: String, val r: Long, val t: String, val vc: String)
+
+/** One AC in /App/BindDev. */
+@Serializable
+internal class BindDev(
+    val homeId: JsonElement, val mac: String, val key: String, val mid: String, val vender: String,
+    val brand: String, val catalog: String, val name: String, val ver: String, val ssid: String,
+)
+
+/** The message around an encrypted pack on the LAN, fields in the order Gree+ sends them there. */
+@Serializable
+internal class Envelope(val cid: String, val i: Int, val t: String = "pack", val uid: JsonPrimitive, val tcid: String, val pack: String)
+
+/** Only the encrypted pack of a reply. */
+@Serializable internal class Packed(val pack: Loose = null)
 
 class GreeCloudError(message: String) : Exception(message)
 
@@ -78,18 +112,20 @@ internal fun accountBody(
     val f = fields(t)
     fun text(e: JsonElement) = if (e is JsonArray) e.joinToString("_") { it.jsonPrimitive.content } else e.jsonPrimitive.content
     return buildJsonObject {
-        putJsonObject("api") {
-            put("appId", APP_ID); put("r", epochSeconds); put("t", t)
-            put("vc", md5Hex("${APP_ID}_${APP_HASH}_${t}_$epochSeconds"))
-        }
+        put("api", json.encodeToJsonElement(ApiBlock(APP_ID, epochSeconds, t, md5Hex("${APP_ID}_${APP_HASH}_${t}_$epochSeconds"))))
         f.forEach { (k, v) -> put(k, v) }
         put("datVc", md5Hex(APP_HASH + "_" + (signed.map { text(f.getValue(it)) } + extra).joinToString("_")))
     }
 }
 
-private suspend fun accountPost(
-    region: String, path: String, signed: List<String>, extra: List<String> = emptyList(), fields: (t: String) -> Map<String, JsonElement>,
-): JsonObject {
+private suspend inline fun <reified T> accountPost(
+    region: String, path: String, signed: List<String>, extra: List<String> = emptyList(), noinline fields: (t: String) -> Map<String, JsonElement>,
+): T = json.decodeFromJsonElement(accountPostJson(region, path, signed, extra, fields))
+
+/** The decrypted reply, once its "r" isn't an error. */
+private suspend fun accountPostJson(
+    region: String, path: String, signed: List<String>, extra: List<String>, fields: (t: String) -> Map<String, JsonElement>,
+): JsonElement {
     val body = accountBody(Clock.System.now().epochSeconds, fields, signed, extra)
     val reply = HttpClient().use { http ->
         http.post("https://${region}grih.gree.com$path") {
@@ -98,70 +134,64 @@ private suspend fun accountPost(
             setBody(TextContent(greeEncrypt(body.toString(), HTTP_KEY), ContentType.Application.FormUrlEncoded))
         }.bodyAsText()
     }
-    val pack = Json.parseToJsonElement(reply).jsonObject.str("enRes") ?: throw GreeCloudError("$path: no reply")
-    val r = Json.parseToJsonElement(greeDecrypt(pack, HTTP_KEY)).jsonObject
-    val code = (r["r"] as? JsonPrimitive)?.intOrNull
-    if (code != null && code != 200) throw GreeCloudError("$path: $code ${r.str("msg").orEmpty()}")
-    return r
+    val pack = json.decodeFromString<EncryptedReply>(reply).enRes ?: throw GreeCloudError("$path: no reply")
+    val text = json.parseToJsonElement(greeDecrypt(pack, HTTP_KEY))
+    val status = json.decodeFromJsonElement<AccountStatus>(text)
+    val code = status.r?.toIntOrNull()
+    if (code != null && code != 200) throw GreeCloudError("$path: $code ${status.msg.orEmpty()}")
+    return text
 }
 
 /** Signs in and keeps the account's ACs. ponytail: Europe only (eugrih); add a region picker for accounts elsewhere. */
 internal suspend fun greeSignIn(s: Settings, user: String, password: String, region: String = GREE_REGION) {
-    val login = accountPost(region, "/App/UserLoginV2", listOf("user", "psw", "t")) { t ->
+    val login = accountPost<LoginReply>(region, "/App/UserLoginV2", listOf("user", "psw", "t")) { t ->
         mapOf("user" to JsonPrimitive(user), "psw" to JsonPrimitive(loginHash(password, t)), "t" to JsonPrimitive(t))
     }
-    val data = if ("uid" in login) login else login["data"] as? JsonObject ?: login
-    val uid = data["uid"] as? JsonPrimitive ?: throw GreeCloudError("login: no uid")
-    val token = data.str("token") ?: throw GreeCloudError("login: no token")
+    val data = if (login.uid != null) login else (login.data as? JsonObject)?.let { json.decodeFromJsonElement<LoginReply>(it) } ?: login
+    val uid = data.uid ?: throw GreeCloudError("login: no uid")
+    val token = data.token ?: throw GreeCloudError("login: no token")
     val auth = mapOf("token" to JsonPrimitive(token), "uid" to uid)
-    val homes = accountPost(region, "/App/GetHomes", listOf("token", "uid")) { auth }["home"] as? JsonArray ?: JsonArray(emptyList())
+    val homes = accountPost<HomesReply>(region, "/App/GetHomes", listOf("token", "uid")) { auth }.home
     val acs = homes.flatMap { home ->
-        val homeId = home.jsonObject["id"] as? JsonPrimitive ?: return@flatMap emptyList()
-        val rooms = accountPost(region, "/App/GetDevsInRoomsOfHomeV2", listOf("token", "uid", "homeId")) { auth + ("homeId" to homeId) }["rooms"]
-        (rooms as? JsonArray).orEmpty().flatMap { (it.jsonObject["devs"] as? JsonArray).orEmpty() }.mapNotNull { d ->
-            val dev = d as? JsonObject ?: return@mapNotNull null
-            val mac = dev.str("mac") ?: return@mapNotNull null
-            CloudAc(mac, dev.str("pmac") ?: mac, dev.str("key") ?: return@mapNotNull null, dev.str("ver"))
-        }
+        val homeId = home.id ?: return@flatMap emptyList()
+        accountPost<RoomsReply>(region, "/App/GetDevsInRoomsOfHomeV2", listOf("token", "uid", "homeId")) { auth + ("homeId" to homeId) }
+            .rooms.flatMap { it.devs }.mapNotNull { dev ->
+                val mac = dev.mac ?: return@mapNotNull null
+                CloudAc(mac, dev.pmac ?: mac, dev.key ?: return@mapNotNull null, dev.ver)
+            }
     }
     log("Gree account: ${acs.size} ACs, modules " + acs.joinToString { it.ver ?: "?" })
     withGreeAccountLock { s.save(GreeAccount(region, user, uid, token, acs, Uuid.random().toString())) }
 }
 
-private fun Settings.save(a: GreeAccount) = putString(GREE_CLOUD, buildJsonObject {
-    put("region", a.region); put("user", a.user); put("uid", a.uid); put("token", a.token)
-    put("sessionId", a.sessionId)
-    putJsonArray("acs") { a.acs.forEach { add(buildJsonObject { put("mac", it.mac); put("module", it.module); put("key", it.key); put("ver", it.ver) }) } }
-}.toString())
+private fun Settings.save(a: GreeAccount) = putString(GREE_CLOUD, json.encodeToString(a))
 
 /** The Gree server a module reports to; Gree+ hands it over with the home Wi-Fi. Matches every disHost in
  *  https://globalgrih.gree.com/App/GetRegion (2026-12-02). */
 internal fun greeDispatcher(region: String) = if (region.isEmpty()) "dis.gree.com" else "$region.dis.gree.com"
 
 /** The /App/BindDev device entry and its datVc tail, from the module's scan reply [dev] and its LAN [key]. */
-internal fun bindDevEntry(homeId: JsonElement, mac: String, key: String, dev: JsonObject, ssid: String?): Pair<JsonObject, List<String>> {
-    val mid = dev.str("mid").orEmpty()
-    val vender = dev.str("vender").orEmpty()
-    val entry = buildJsonObject {
-        put("homeId", homeId); put("mac", mac); put("key", key); put("mid", mid); put("vender", vender)
-        put("brand", dev.str("brand").orEmpty()); put("catalog", dev.str("catalog").orEmpty())
-        put("name", dev.str("name") ?: mac); put("ver", dev.str("ver").orEmpty()); put("ssid", ssid.orEmpty())
-    }
+internal fun bindDevEntry(homeId: JsonElement, mac: String, key: String, dev: GreeReply, ssid: String?): Pair<BindDev, List<String>> {
+    val mid = dev.mid.orEmpty()
+    val vender = dev.vender.orEmpty()
+    val entry = BindDev(
+        homeId, mac, key, mid, vender, dev.brand.orEmpty(), dev.catalog.orEmpty(), dev.name ?: mac, dev.ver.orEmpty(), ssid.orEmpty(),
+    )
     return entry to listOf(mac, key, mid, vender)
 }
 
 /** Adds an AC to the signed-in account's first home. A reset gives the module a new key, so the MAC is registered again.
  *  ponytail: first home only; ask which home if an account ever has several. */
-internal suspend fun greeRegister(s: Settings, account: GreeAccount, mac: String, key: String, dev: JsonObject, ssid: String?): Boolean {
+internal suspend fun greeRegister(s: Settings, account: GreeAccount, mac: String, key: String, dev: GreeReply, ssid: String?): Boolean {
     val current = currentGreeAccount(s, account) ?: return false
     if (current.ac(mac)?.key == key) return false
     val auth = mapOf("token" to JsonPrimitive(account.token), "uid" to account.uid)
-    val homes = accountPost(account.region, "/App/GetHomes", listOf("token", "uid")) { auth }["home"] as? JsonArray
-    val homeId = homes?.firstOrNull()?.jsonObject?.get("id") ?: throw GreeCloudError("no home on the account")
+    val homes = accountPost<HomesReply>(account.region, "/App/GetHomes", listOf("token", "uid")) { auth }.home
+    val homeId = homes.firstOrNull()?.id ?: throw GreeCloudError("no home on the account")
     val (entry, signed) = bindDevEntry(homeId, mac, key, dev, ssid)
     if (currentGreeAccount(s, account) == null) return false
-    accountPost(account.region, "/App/BindDev", listOf("token", "uid"), signed) { auth + ("devs" to JsonArray(listOf(entry))) }
-    return saveGreeRegistration(s, account, mac, key, dev.str("ver")).also { if (it) log("Gree account: added $mac") }
+    accountPost<AccountStatus>(account.region, "/App/BindDev", listOf("token", "uid"), signed) { auth + ("devs" to json.encodeToJsonElement(listOf(entry))) }
+    return saveGreeRegistration(s, account, mac, key, dev.ver).also { if (it) log("Gree account: added $mac") }
 }
 
 internal fun saveGreeRegistration(
@@ -182,14 +212,8 @@ internal fun greeSignOut(s: Settings, account: GreeAccount? = null) = withGreeAc
     if (account == null || currentGreeAccount(s, account) != null) s.remove(GREE_CLOUD)
 }
 
-internal fun greeAccount(s: Settings): GreeAccount? = runCatching {
-    val o = Json.parseToJsonElement(s.getStringOrNull(GREE_CLOUD) ?: return null).jsonObject
-    GreeAccount(
-        o.str("region")!!, o.str("user")!!, o["uid"]!!.jsonPrimitive, o.str("token")!!,
-        o["acs"]!!.jsonArray.map { a -> a.jsonObject.let { CloudAc(it.str("mac")!!, it.str("module")!!, it.str("key")!!, it.str("ver")) } },
-        o.str("sessionId"),
-    )
-}.getOrNull()
+internal fun greeAccount(s: Settings): GreeAccount? =
+    runCatching { json.decodeFromString<GreeAccount>(s.getStringOrNull(GREE_CLOUD) ?: return null) }.getOrNull()
 
 internal fun GreeAccount.ac(mac: String) = acs.firstOrNull { it.mac.equals(mac, ignoreCase = true) }
 
@@ -199,24 +223,24 @@ internal fun usesMqtt(ver: String?): Boolean {
     return major.toInt() > 3 || (major.toInt() == 3 && minor.toInt() >= 2)
 }
 
-internal fun CloudAc.matchesReply(reply: JsonObject): Boolean {
+internal fun CloudAc.matchesReply(reply: GreeReply): Boolean {
     // Some V3.2 modules send their internal ID in "mac" and the cloud MAC in "cid".
-    val ids = listOfNotNull(reply.str("mac"), reply.str("sub"), reply.str("cid"))
+    val ids = listOfNotNull(reply.mac, reply.sub, reply.cid)
     return ids.isEmpty() || ids.any { it.equals(mac, ignoreCase = true) }
 }
 
 /** [inner] sent to the AC [mac] through the cloud; its decrypted reply ("dat" for a status, "res" for a command). */
-internal suspend fun greeCloudRequest(s: Settings, mac: String, inner: JsonObject, isCurrent: () -> Boolean): JsonObject {
+internal suspend fun greeCloudRequest(s: Settings, mac: String, inner: JsonObject, isCurrent: () -> Boolean): GreeReply {
     val account = greeAccount(s) ?: throw AcUnreachable()
     val ac = account.ac(mac) ?: throw AcUnreachable()
     val want = greeReplyType(inner)
     val pack = greeEncrypt(inner.toString(), ac.key)
+    // By hand: the cloud's key order differs from the LAN's (Envelope).
     fun envelope(cid: String) = buildJsonObject {
         put("t", "pack"); put("i", 0); put("uid", account.uid); put("cid", cid); put("tcid", ac.mac); put("pack", pack)
     }.toString()
-    fun open(reply: String?) = reply?.let { runCatching { Json.parseToJsonElement(it).jsonObject.str("pack") }.getOrNull() }
-        ?.let { runCatching { Json.parseToJsonElement(greeDecrypt(it, ac.key)).jsonObject }.getOrNull() }
-        ?.takeIf { it.str("t") == want && ac.matchesReply(it) }
+    fun open(reply: String?) = reply?.let { Gree.unpack(it, ac.key) }
+        ?.takeIf { it.t == want && ac.matchesReply(it) }
     val mqtt = suspend {
         val cid = Random.nextLong(1_000_000_000, 10_000_000_000).toString()
         mqttExchange(s, account, ac, envelope(cid), isCurrent, ::open)
@@ -239,12 +263,12 @@ internal suspend fun greeCloudRequest(s: Settings, mac: String, inner: JsonObjec
 }
 
 private suspend fun gatewayServer(account: GreeAccount, ac: CloudAc): Triple<String, Int, Boolean>? {
-    val online = accountPost(account.region, "/App/QueryOnline", listOf("token", "uid", "macs")) {
+    val online = accountPost<OnlineReply>(account.region, "/App/QueryOnline", listOf("token", "uid", "macs")) {
         mapOf("token" to JsonPrimitive(account.token), "uid" to account.uid, "macs" to JsonArray(listOf(JsonPrimitive(ac.mac))))
-    }["online"] as? JsonArray ?: return null
-    val entry = online.map { it.jsonObject }.firstOrNull { it.str("mac").equals(ac.mac, ignoreCase = true) } ?: return null
-    val svr = entry.str("svr")?.takeIf { ':' in it } ?: return null
-    val tls = (entry["isSSL"] as? JsonPrimitive)?.let { it.booleanOrNull ?: (it.intOrNull == 1) } ?: false
+    }.online
+    val entry = online.firstOrNull { it.mac.equals(ac.mac, ignoreCase = true) } ?: return null
+    val svr = entry.svr?.takeIf { ':' in it } ?: return null
+    val tls = entry.isSSL.bool()
     return Triple(svr.substringBeforeLast(':'), svr.substringAfterLast(':').toInt(), tls)
 }
 
