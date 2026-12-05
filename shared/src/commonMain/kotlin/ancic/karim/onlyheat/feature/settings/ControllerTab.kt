@@ -53,6 +53,8 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
+import ancic.karim.onlyheat.tv.TvCard
+import ancic.karim.onlyheat.tv.TvViewModel
 
 /** Settings tab: the controller (cloud check and its local dashboard), then app settings and the account. */
 @Composable
@@ -60,7 +62,7 @@ internal fun ControllerTab(
     m: ControllerViewModel, device: String?, host: String, requestLocalNetwork: suspend () -> Boolean,
     hasLocalNetwork: () -> Boolean?, // without asking; null when the platform can't tell
     snackbar: SnackbarHostState, backgroundAlerts: ((Boolean) -> Unit)?, onRestarted: () -> Unit,
-    onLogout: () -> Unit, openSchedule: () -> Unit,
+    onLogout: () -> Unit, tv: TvViewModel, openSchedule: () -> Unit,
 ) {
     val settings = koinInject<Settings>()
     val acWifi = LocalAcWifi.current
@@ -152,6 +154,8 @@ internal fun ControllerTab(
             if (backgroundAlerts != null) item("alerts") { AlertsCard(Modifier.springIn(5), settings, backgroundAlerts) }
 
             acWifi?.let { access -> item("acWifi") { AcWifiCard(Modifier.springIn(6), access) } }
+
+            if (tv.responding) item("tv") { TvCard(Modifier.springIn(6), tv, requestLocalNetwork) { snackbar.showSnackbar(it) } }
 
             item("limits") { LimitsCard(Modifier.springIn(6), settings, alerts = backgroundAlerts != null) }
 

@@ -292,4 +292,20 @@
     <string name="update_available">Dostupan je OnlyHeat %1$s.</string>
     <string name="update_install">Instaliraj</string>
     <string name="update_downloading">Preuzimanje OnlyHeata %1$s… %2$d %</string>
+    <string name="tv_title">TV</string>
+    <string name="tv_desc">Pali Sony TV na kanalu kamere na ulazu, iz kartice Sobe.</string>
+    <string name="tv_set_up">Postavi</string>
+    <string name="tv_channel">Kanal: %1$s</string>
+    <string name="tv_none">Na ovom Wi-Fiju nema Sony TV-a. Je li uključen?</string>
+    <string name="tv_pick">Koji TV?</string>
+    <string name="tv_pin_title">PIN TV-a</string>
+    <string name="tv_pin_desc">Upiši 4-znamenkasti PIN koji prikazuje TV.</string>
+    <string name="tv_pin_wrong">Pogrešan PIN. Pokušaj ponovno.</string>
+    <string name="tv_channel_pick">Kanal kamere na ulazu</string>
+    <string name="tv_unreachable">TV se ne javlja.</string>
+    <string name="tv_pair_again">TV je zaboravio ovaj mobitel. Ponovno ga postavi u Postavkama.</string>
+    <string name="door_title">Kamera na ulazu</string>
+    <string name="door_show">Prikaži</string>
+    <string name="tv_found_title">Pronađen Sony TV</string>
+    <string name="tv_found_desc">%1$s je na ovom Wi-Fiju. Postavi ga da odavde prikazuješ kameru na ulazu.</string>
 </resources>

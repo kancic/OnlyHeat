@@ -27,6 +27,9 @@ import ancic.karim.onlyheat.ui.NightSky
 import ancic.karim.onlyheat.ui.PressCard
 import ancic.karim.onlyheat.ui.RollingTemp
 import ancic.karim.onlyheat.ui.RoomActivity
+import ancic.karim.onlyheat.ui.VideocamIcon
+import ancic.karim.onlyheat.tv.TvViewModel
+import kotlinx.coroutines.launch
 import ancic.karim.onlyheat.ui.Section
 import ancic.karim.onlyheat.ui.SectionHeading
 import ancic.karim.onlyheat.ui.TabInsets
@@ -119,10 +122,11 @@ private const val NOTICES_SHOWN = 3 // past this, the rest wait behind an "N mor
 @Composable
 internal fun RoomsTab(
     model: HomeViewModel, acs: AcViewModel, discoverAc: (() -> Unit)?, onScheduleLocked: () -> Unit,
-    refreshAcs: () -> Unit, openRoom: (String) -> Unit,
+    refreshAcs: () -> Unit, tv: TvViewModel, requestLocalNetwork: suspend () -> Boolean, openRoom: (String) -> Unit,
 ) {
     var acSheet by rememberSaveable { mutableStateOf<String?>(null) } // room id
-    val notices = roomNotices(model, acs, discoverAc)
+    val scope = rememberCoroutineScope()
+    val notices = roomNotices(model, acs, discoverAc, tv)
     val issues = roomIssuesById(model, acs)
     var allNotices by rememberSaveable { mutableStateOf(false) }
     val scroll = collapsingBar()
@@ -216,6 +220,13 @@ internal fun RoomsTab(
                                     Modifier.springIn(1),
                                     model.awayBusy,
                                 ) { model.goAway { acs.setAway(true) } } }
+                                if (tv.ready && tv.responding) item("door") {
+                                    // Turns the TV on at the door camera's channel.
+                                    QuickCard(
+                                        stringResource(Res.string.door_title), VideocamIcon, MaterialShapes.Cookie4Sided, 2, null, {},
+                                        stringResource(Res.string.door_show), Modifier.springIn(2), tv.busy,
+                                    ) { scope.launch { tv.showDoor(requestLocalNetwork) { model.snackbar.showSnackbar(it) } } }
+                                }
                             }
                         }
                         // The notification area: errors, warnings, suggestions, most severe first (Notices.kt).
@@ -411,10 +422,10 @@ private fun RoomCard(
     }
 }
 
-/** One-row card: a stepper labelled [title] and an action button. */
+/** One-row card: a stepper labelled [title] (just the title without [t]) and an action button. */
 @Composable
 private fun QuickCard(
-    title: String, icon: ImageVector, badge: RoundedPolygon, accent: Int, t: Double, onChange: (Double) -> Unit, action: String, modifier: Modifier,
+    title: String, icon: ImageVector, badge: RoundedPolygon, accent: Int, t: Double?, onChange: (Double) -> Unit, action: String, modifier: Modifier,
     busy: Boolean = false, onAction: () -> Unit,
 ) {
     Card(
@@ -432,7 +443,8 @@ private fun QuickCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Badge(icon, badge, accent)
                 Spacer(Modifier.width(12.dp))
-                TempStepper(t, onChange, compact = true, label = title) // like the room cards
+                if (t != null) TempStepper(t, onChange, compact = true, label = title) // like the room cards
+                else Text(title, style = MaterialTheme.typography.titleMedium)
             }
             FilledTonalButton(
                 onAction,

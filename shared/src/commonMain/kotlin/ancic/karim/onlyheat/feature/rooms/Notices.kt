@@ -32,6 +32,8 @@ import ancic.karim.onlyheat.ui.FlameIcon
 import ancic.karim.onlyheat.ui.Section
 import ancic.karim.onlyheat.ui.ThermostatIcon
 import ancic.karim.onlyheat.ui.TuneIcon
+import ancic.karim.onlyheat.ui.TvIcon
+import ancic.karim.onlyheat.tv.TvViewModel
 import ancic.karim.onlyheat.ui.WarningIcon
 import ancic.karim.onlyheat.ui.hueContent
 import ancic.karim.onlyheat.ui.onCardTonal
@@ -249,7 +251,7 @@ internal fun roomIssues(
 /** Everything for the Rooms tab's notification area, sorted, closed ones left out. */
 @Composable
 internal fun roomNotices(
-    model: HomeViewModel, acs: AcViewModel, discoverAc: (() -> Unit)?,
+    model: HomeViewModel, acs: AcViewModel, discoverAc: (() -> Unit)?, tv: TvViewModel,
 ): List<Notice> {
     val h = model.home
     val list = mutableListOf<Notice>()
@@ -312,8 +314,16 @@ internal fun roomNotices(
             stringResource(Res.string.ac_wifi_access_desc), stringResource(Res.string.ac_wifi_access_title), AcIcon,
             listOf(NoticeAction(stringResource(Res.string.ac_wifi_access_allow)) { scope.launch { acWifi.request() } }))
     }
+    tv.spotted?.takeIf { tv.responding }?.let { found ->
+        list += Notice("tv-found", Level.Suggestion, stringResource(Res.string.tv_found_desc, found.model),
+            stringResource(Res.string.tv_found_title), TvIcon,
+            listOf(NoticeAction(stringResource(Res.string.tv_set_up), !tv.busy) {
+                scope.launch { tv.pick(found) { model.snackbar.showSnackbar(it) } }
+            }))
+    }
     if (h != null) {
-        val keys = list.map { it.key }.toSet()
+        // A found TV that doesn't answer right now keeps its key, so a close of its notice isn't forgotten.
+        val keys = list.map { it.key }.toSet() + listOfNotNull("tv-found".takeIf { tv.spotted != null })
         LaunchedEffect(keys) { model.forgetClosed(keys) }
     }
     // Unclosable ones always show, also if an older version saved them as closed.

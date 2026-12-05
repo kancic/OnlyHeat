@@ -291,4 +291,20 @@
     <string name="update_available">OnlyHeat %1$s is available.</string>
     <string name="update_install">Install</string>
     <string name="update_downloading">Downloading OnlyHeat %1$s… %2$d %</string>
+    <string name="tv_title">TV</string>
+    <string name="tv_desc">Turns on a Sony TV at the door camera's channel, from the Rooms tab.</string>
+    <string name="tv_set_up">Set up</string>
+    <string name="tv_channel">Channel: %1$s</string>
+    <string name="tv_none">No Sony TV found on this Wi-Fi. Is it on?</string>
+    <string name="tv_pick">Which TV?</string>
+    <string name="tv_pin_title">TV PIN</string>
+    <string name="tv_pin_desc">Type the 4-digit PIN the TV is showing.</string>
+    <string name="tv_pin_wrong">Wrong PIN. Try again.</string>
+    <string name="tv_channel_pick">Door camera channel</string>
+    <string name="tv_unreachable">The TV didn't answer.</string>
+    <string name="tv_pair_again">The TV forgot this phone. Set it up again in Settings.</string>
+    <string name="door_title">Door camera</string>
+    <string name="door_show">Show</string>
+    <string name="tv_found_title">Sony TV found</string>
+    <string name="tv_found_desc">%1$s is on this Wi-Fi. Set it up to show the door camera from here.</string>
 </resources>

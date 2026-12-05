@@ -25,6 +25,8 @@ import ancic.karim.onlyheat.feature.rooms.RoomsTab
 import ancic.karim.onlyheat.feature.rooms.heatingOff
 import ancic.karim.onlyheat.feature.schedule.ScheduleScreen
 import ancic.karim.onlyheat.feature.settings.ControllerTab
+import ancic.karim.onlyheat.tv.TvDialogs
+import ancic.karim.onlyheat.tv.TvViewModel
 import ancic.karim.onlyheat.res.*
 import ancic.karim.onlyheat.ui.ChartIcon
 import ancic.karim.onlyheat.ui.HomeIcon
@@ -184,6 +186,7 @@ private fun Main(
     val acs = koinViewModel<AcViewModel>(viewModelStoreOwner = store, key = "ac:$session:$key") { parametersOf(key) }
     val historyModel = koinViewModel<HistoryViewModel>(viewModelStoreOwner = store, key = "history:$session:$key") { parametersOf(key) }
     val controller = koinViewModel<ControllerViewModel>(viewModelStoreOwner = store, key = "controller:$session:$key") { parametersOf(key) }
+    val tv = koinViewModel<TvViewModel>(viewModelStoreOwner = store, key = "tv:$session:$key")
     val logout = { acs.endSession(); onLogout() }
     model.onLoggedOut = logout
     acs.snackbar = model.snackbar
@@ -199,9 +202,15 @@ private fun Main(
         rememberSaveable(saver = backStackSaver) { mutableStateListOf<Screen>(Screen.Main) }
     var tab by rememberSaveable { mutableStateOf(Tab.Rooms) }
     var lanAvailable by remember { mutableStateOf(hasLocalNetwork()) }
-    val refreshAcs = remember(acs, acWifi, hasLocalNetwork) {
-        { lanAvailable = hasLocalNetwork(); acs.refreshNow(lanAvailable, scanWifi = acWifi?.active == true) }
+    // Usable without a permission prompt: the TV is looked for only then (the AC scan asks for it itself).
+    val lanUsable = lanAvailable ?: acs.lanScanSucceeded
+    val refreshAcs = remember(acs, acWifi, hasLocalNetwork, tv) {
+        {
+            lanAvailable = hasLocalNetwork(); acs.refreshNow(lanAvailable, scanWifi = acWifi?.active == true)
+            if (lanAvailable ?: acs.lanScanSucceeded) tv.check()
+        }
     }
+    LifecycleResumeEffect(tv, lanUsable) { if (lanUsable) tv.check(); onPauseOrDispose {} }
     LaunchedEffect(model, lifecycle, tab) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             if (tab == Tab.Rooms) {
@@ -264,7 +273,8 @@ private fun Main(
                                 host,
                                 requestLocalNetwork,
                                 hasLocalNetwork,
-                                discoverAc = if (lanAvailable ?: acs.lanScanSucceeded) null else {
+                                tv,
+                                discoverAc = if (lanUsable) null else {
                                     { acs.discover { requestLocalNetwork().also { lanAvailable = hasLocalNetwork() } } }
                                 },
                                 backgroundAlerts = backgroundAlerts,
@@ -331,6 +341,7 @@ private fun MainTabs(
     host: String,
     requestLocalNetwork: suspend () -> Boolean,
     hasLocalNetwork: () -> Boolean?,
+    tv: TvViewModel,
     discoverAc: (() -> Unit)?,
     backgroundAlerts: ((Boolean) -> Unit)?,
     onLogout: () -> Unit,
@@ -342,6 +353,7 @@ private fun MainTabs(
     // Each tab keeps its saved state (scroll, app bar, cards already sprung in) while another is shown;
     // without it every switch rebuilt the tab and replayed the cards' spring-in under the fade-through.
     val tabStates = rememberSaveableStateHolder()
+    TvDialogs(tv) { model.snackbar.showSnackbar(it) }
     val tabContent = @Composable {
         AnimatedContent(tab, transitionSpec = { fadeThrough() }) { displayedTab ->
             tabStates.SaveableStateProvider(displayedTab.name) {
@@ -350,7 +362,7 @@ private fun MainTabs(
                         if (tab == Tab.Rooms && !scheduleTipOpen) {
                             RoomsTip(hasAc = acs.linked.isNotEmpty(), cloudAvailable = acs.cloudAvailable)
                         }
-                        RoomsTab(model, acs, discoverAc, onScheduleLocked, refreshAcs) { open(Screen.RoomDetail(it)) }
+                        RoomsTab(model, acs, discoverAc, onScheduleLocked, refreshAcs, tv, requestLocalNetwork) { open(Screen.RoomDetail(it)) }
                     }
                     Tab.History -> HistoryTab(history, model.home?.rooms) { open(Screen.RoomDetail(it)) }
 
@@ -365,6 +377,7 @@ private fun MainTabs(
                             backgroundAlerts = backgroundAlerts,
                             onRestarted = model::refreshRooms,
                             onLogout = onLogout,
+                            tv = tv,
                         ) { open(Screen.ScheduleEditor) }
                     }
                 }

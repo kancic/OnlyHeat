@@ -183,7 +183,7 @@ internal suspend fun HttpClient.wifiName(host: String): String? = attempt {
     Json.parseToJsonElement(reply.bodyAsText()).jsonObject.str("wifiSSID")
 }.getOrNull()
 
-private suspend fun <T> probeHosts(hosts: List<String>, probe: suspend (String) -> T): List<T> = coroutineScope {
+internal suspend fun <T> probeHosts(hosts: List<String>, probe: suspend (String) -> T): List<T> = coroutineScope {
     // Acquire a slot before Ktor starts the timeout, just below OkHttp's 64-request limit. Most of a /24 never
     // answers and waits out the connect timeout, so the slot count sets how long a full scan takes.
     val slots = Semaphore(60)
@@ -201,7 +201,7 @@ internal suspend fun firstDashboard(hosts: List<String>, probe: suspend (String)
     found.await().also { probes.cancel() }
 }
 
-private fun ipv4Octets(ip: String): List<Int>? =
+internal fun ipv4Octets(ip: String): List<Int>? =
     ip.split('.').takeIf { it.size == 4 }?.map {
         it.toIntOrNull()?.takeIf { n -> n in 0..255 && n.toString() == it } ?: return null
     }

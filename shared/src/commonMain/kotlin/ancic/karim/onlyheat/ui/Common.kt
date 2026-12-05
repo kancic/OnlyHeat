@@ -3,6 +3,8 @@ package ancic.karim.onlyheat.ui
 import ancic.karim.onlyheat.data.ApiException
 import ancic.karim.onlyheat.data.ControllerUnreachable
 import ancic.karim.onlyheat.data.NoApiPin
+import ancic.karim.onlyheat.data.TvNeedsPairing
+import ancic.karim.onlyheat.data.TvUnreachable
 import ancic.karim.onlyheat.data.Room
 import ancic.karim.onlyheat.data.ServerUnreachable
 import ancic.karim.onlyheat.data.WrongDashboardPin
@@ -122,6 +124,8 @@ internal suspend fun errorText(e: Throwable): String {
         is ControllerUnreachable -> getString(Res.string.schedule_unreachable)
         is WrongDashboardPin -> getString(Res.string.wrong_dashboard_pin)
         is NoApiPin -> getString(Res.string.no_api_pin)
+        is TvUnreachable -> getString(Res.string.tv_unreachable)
+        is TvNeedsPairing -> getString(Res.string.tv_pair_again)
         else -> getString(Res.string.failed)
     }
 }

@@ -320,3 +320,11 @@ internal fun Modifier.collapsing(bar: TopAppBarScrollBehavior): Modifier {
 }
 
 private class Glide { var open = false; var job: Job? = null }
+internal val TvIcon = icon(
+    "Tv",
+    "M21,3H3c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h5v2h8v-2h5c1.1,0 1.99,-0.9 1.99,-2L23,5c0,-1.1 -0.9,-2 -2,-2zM21,17H3V5h18v12z",
+)
+internal val VideocamIcon = icon(
+    "Videocam",
+    "M17,10.5V7c0,-0.55 -0.45,-1 -1,-1H4c-0.55,0 -1,0.45 -1,1v10c0,0.55 0.45,1 1,1h12c0.55,0 1,-0.45 1,-1v-3.5l4,4v-11l-4,4z",
+)
