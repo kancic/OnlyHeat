@@ -50,7 +50,7 @@ class HeatRepository(private val api: HeatApi, private val history: ReadingDao, 
             seconds,
             ids.associateWith { id -> history.averaged(id, from, bucket).map { it.point() } },
             history.averaged(outsideId(key, settings), from, bucket).map { it.point() },
-            history.oldest(),
+            history.oldest(ids),
         )
     }
 }

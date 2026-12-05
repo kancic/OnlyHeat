@@ -29,8 +29,9 @@ interface ReadingDao {
     @Query("SELECT roomId, time / :bucket * :bucket AS time, AVG(measured) AS measured, AVG(target) AS target FROM Reading WHERE roomId = :roomId AND time >= :from GROUP BY time / :bucket ORDER BY time")
     suspend fun averaged(roomId: String, from: Long, bucket: Long): List<Reading>
 
-    @Query("SELECT MIN(time) FROM Reading")
-    suspend fun oldest(): Long?
+    /** The first reading of any of [roomIds] (not the outside sensor or another controller's rooms). */
+    @Query("SELECT MIN(time) FROM Reading WHERE roomId IN (:roomIds)")
+    suspend fun oldest(roomIds: List<String>): Long?
 }
 
 @Database(entities = [Reading::class], version = 1)

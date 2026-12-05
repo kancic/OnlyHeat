@@ -349,7 +349,7 @@ class AcTest {
                 val history = object : ReadingDao {
                     override suspend fun insert(readings: List<Reading>) = error("unexpected history write")
                     override suspend fun averaged(roomId: String, from: Long, bucket: Long) = error("unexpected history read")
-                    override suspend fun oldest() = error("unexpected history read")
+                    override suspend fun oldest(roomIds: List<String>) = error("unexpected history read")
                 }
                 val floor = HomeViewModel(HeatRepository(HeatApi(client), history, s), "first", s)
                 floor.home = Home(emptyList(), null, null, null, null)
@@ -423,7 +423,7 @@ class AcTest {
                 val history = object : ReadingDao {
                     override suspend fun insert(readings: List<Reading>) = error("unexpected history write")
                     override suspend fun averaged(roomId: String, from: Long, bucket: Long) = error("unexpected history read")
-                    override suspend fun oldest() = error("unexpected history read")
+                    override suspend fun oldest(roomIds: List<String>) = error("unexpected history read")
                 }
                 val model = HomeViewModel(HeatRepository(HeatApi(client), history, settings), "first", settings)
                 val room = Room("a", "Bedroom", null, 20.0, null, heating = false, smart = false, schedule = false)
@@ -480,7 +480,7 @@ class AcTest {
                 val history = object : ReadingDao {
                     override suspend fun insert(readings: List<Reading>) = error("unexpected history write")
                     override suspend fun averaged(roomId: String, from: Long, bucket: Long) = error("unexpected history read")
-                    override suspend fun oldest() = error("unexpected history read")
+                    override suspend fun oldest(roomIds: List<String>) = error("unexpected history read")
                 }
                 val model = HomeViewModel(HeatRepository(HeatApi(client), history, s), "first", s, clock)
                 val room = Room("r1", "Room", 24.0, 27.0, null, heating = true, smart = false, schedule = false)

@@ -28,7 +28,7 @@ class DiTest {
                 object : ReadingDao {
                     override suspend fun insert(readings: List<Reading>) {}
                     override suspend fun averaged(roomId: String, from: Long, bucket: Long) = emptyList<Reading>()
-                    override suspend fun oldest(): Long? = null
+                    override suspend fun oldest(roomIds: List<String>): Long? = null
                 }
             }
         }

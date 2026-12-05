@@ -22,6 +22,7 @@ class StoreTest {
             listOf(Reading("1", 3600, 20.5, 22.0), Reading("1", 7200, 23.0, 23.0)),
             dao.averaged("1", from = 1, bucket = 3600),
         )
-        assertEquals(0L, dao.oldest())
+        assertEquals(0L, dao.oldest(listOf("1", "2")))
+        assertEquals(3600L, dao.oldest(listOf("2"))) // only the rooms asked for
     }
 }

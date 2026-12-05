@@ -2,6 +2,7 @@ package ancic.karim.onlyheat.feature.history
 
 import ancic.karim.onlyheat.data.Point
 import ancic.karim.onlyheat.data.Room
+import ancic.karim.onlyheat.data.Stored
 import ancic.karim.onlyheat.data.attempt
 import ancic.karim.onlyheat.data.fmt1
 import ancic.karim.onlyheat.data.nowSeconds
@@ -72,8 +73,13 @@ internal fun HistoryTab(
         // One scale so rooms compare at a glance.
         val shared = yRangeOf(rows.flatMap { it.second.orEmpty() } + forecasts.values.flatten())
         // Under 2 days saved, the week/month view would only repeat the 24 h tab: say so instead.
-        val since = stored?.since
-        val nothingSaved = period != Period.Day && stored != null && nowSeconds() - (since ?: nowSeconds()) < 2 * 24 * 3600L
+        // The oldest reading doesn't depend on the period and only moves back, so an earlier read saying "enough"
+        // still holds: switching tabs then shows the cards right away. "Not enough" may be out of date, so that
+        // waits for this period's read, and the cards never flash before the message.
+        fun enough(s: Stored?) = s?.since?.let { nowSeconds() - it >= 2 * 24 * 3600L } == true
+        val since = model.stored?.since
+        val nothingSaved = period != Period.Day && stored != null && !enough(stored)
+        val unknown = period != Period.Day && stored == null && !enough(model.stored) // local read, usually a few ms
         BoxWithConstraints(Modifier.padding(pad).fillMaxSize()) { LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 420.dp),
             contentPadding = cappedPadding(1200.dp),
@@ -91,7 +97,7 @@ internal fun HistoryTab(
                             ) { Text(stringResource(p.label)) }
                         }
                     }
-                    if (!dayFailed && !nothingSaved) Legend(
+                    if (!dayFailed && !nothingSaved && !unknown) Legend(
                         predicted = outsideAhead.isNotEmpty() || forecasts.values.any { it.isNotEmpty() },
                         outside = hasOutside,
                     )
@@ -99,7 +105,7 @@ internal fun HistoryTab(
                     if (period == Period.Day && days != null) error?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
-                    if (period != Period.Day && !nothingSaved) since?.let {
+                    if (period != Period.Day && !nothingSaved && !unknown) since?.let {
                         Text(
                             stringResource(Res.string.stored_since, dayMonth(it)),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -110,6 +116,9 @@ internal fun HistoryTab(
             if (dayFailed) item(span = span) { Message(error, Modifier.fillMaxWidth().padding(top = 48.dp)) { attempt++ } }
             else if (nothingSaved) item(span = span) {
                 Message(stringResource(Res.string.no_history), Modifier.fillMaxWidth().padding(top = 48.dp), ChartIcon, onRetry = null)
+            }
+            else if (unknown) item(span = span) {
+                Box(Modifier.fillMaxWidth().padding(top = 48.dp), Alignment.Center) { LoadingIndicator(Modifier.size(64.dp)) }
             }
             else itemsIndexed(rows, key = { _, it -> it.first.id }) { i, (room, points) ->
                 val (container, ink) = roomColors(room.id)

@@ -52,7 +52,7 @@ class WatchWeatherTest {
             val noHistory = object : ReadingDao { // checkAlerts never touches the history
                 override suspend fun insert(readings: List<Reading>) = error("unexpected history write")
                 override suspend fun averaged(roomId: String, from: Long, bucket: Long) = error("unexpected history read")
-                override suspend fun oldest() = error("unexpected history read")
+                override suspend fun oldest(roomIds: List<String>) = error("unexpected history read")
             }
             val repo = HeatRepository(HeatApi(client), noHistory, settings)
 
