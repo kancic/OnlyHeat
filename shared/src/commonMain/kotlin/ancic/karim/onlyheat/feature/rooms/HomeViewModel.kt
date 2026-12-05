@@ -193,10 +193,15 @@ internal class HomeViewModel(
     }
 
     suspend fun refreshOnResume() {
+        syncOnResume()
+        pollRooms()
+    }
+
+    /** Ended boosts and the away flag: every tab needs them on resume, not only Rooms. */
+    suspend fun syncOnResume() {
         restoreExpiredBoosts()
         if (!awayBusy) away =
             awaySaved(settings) != null // goAway saves first, but shows away only once done
-        pollRooms()
     }
 
     suspend fun pollRooms() {
@@ -376,6 +381,18 @@ internal class HomeViewModel(
 
     fun refresh() =
         scope.launch { refreshing = true; load(); refreshing = false; loadWeather(force = true) }
+
+    private var roomsLoad: Job? = null
+
+    /** History's rooms load and its Retry share one request; refreshing hides the last error meanwhile. */
+    fun reloadRooms(): Job = roomsLoad?.takeIf { it.isActive } ?: scope.launch {
+        refreshing = true
+        try {
+            if (load() == null && error == null) onLoggedOut() // the session ended elsewhere: don't spin forever
+        } finally {
+            refreshing = false
+        }
+    }.also { roomsLoad = it }
 
     fun refreshRooms() {
         // Give the cloud a moment to apply the change, or the reload brings back the old state.

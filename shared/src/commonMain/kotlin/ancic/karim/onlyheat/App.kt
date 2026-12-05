@@ -142,7 +142,8 @@ fun App(
                 statusBarOnDark
             ) { pairing -> savePairing(settings, pairing); key = pairing.key }
             else Main(k, requestLocalNetwork, hasLocalNetwork, notify, wakeAt, backgroundAlerts, notificationsAllowed, openNotificationSettings, scheduleTipRequests, appVersion, installUpdate) {
-                if (clearSession(settings, k)) key = null
+                clearSession(settings, k)
+                key = savedAuthKey(settings) // null after this logout; another login's key if the session changed elsewhere
             }
         }
     } }
@@ -224,6 +225,9 @@ private fun Main(
                 model.refreshOnResume()
                 // Slow poll, only while the Rooms tab is on screen
                 while (true) { delay(2.minutes); model.pollRooms() }
+            } else {
+                model.syncOnResume()
+                if (model.home == null) model.reloadRooms().join() // the Rooms load was cancelled by leaving it; History needs the rooms
             }
         }
     }
@@ -364,7 +368,9 @@ private fun MainTabs(
                         }
                         RoomsTab(model, acs, discoverAc, onScheduleLocked, refreshAcs, tv, requestLocalNetwork) { open(Screen.RoomDetail(it)) }
                     }
-                    Tab.History -> HistoryTab(history, model.home?.rooms) { open(Screen.RoomDetail(it)) }
+                    Tab.History -> HistoryTab(
+                        history, model.home?.rooms, model.error.takeUnless { model.refreshing }, { model.reloadRooms() },
+                    ) { open(Screen.RoomDetail(it)) }
 
                     Tab.Controller -> {
                         ControllerTab(

@@ -45,6 +45,8 @@ private enum class Period(val seconds: Long, val bucket: Long, val label: String
 internal fun HistoryTab(
     model: HistoryViewModel,
     rooms: List<Room>?, // from the home poll, so week/month work even when the day call fails
+    roomsError: String?, // that poll failed before any rooms came: shown instead of loading forever
+    onRetryRooms: () -> Unit,
     onRoom: (String) -> Unit,
 ) {
     val days = model.days
@@ -60,6 +62,7 @@ internal fun HistoryTab(
     }
 
     SubScreen(stringResource(Res.string.history), onBack = null) { pad ->
+        if (rooms == null && roomsError != null) { Message(roomsError, Modifier.padding(pad).fillMaxSize(), onRetry = onRetryRooms); return@SubScreen }
         if (rooms == null) { Box(Modifier.padding(pad).fillMaxSize(), Alignment.Center) { LoadingIndicator(Modifier.size(64.dp)) }; return@SubScreen }
         val dayFailed = period == Period.Day && days == null && error != null
         val rows = rooms.map { r ->
