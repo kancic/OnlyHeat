@@ -1,4 +1,6 @@
-package ancic.karim.onlyheat.ac
+package ancic.karim.onlyheat.feature.ac
+
+import ancic.karim.onlyheat.ac.*
 
 import ancic.karim.onlyheat.data.Room
 import ancic.karim.onlyheat.data.attempt
@@ -142,7 +144,7 @@ private fun WifiDialog(cachedNetworks: List<NearbyWifi>, onDismiss: () -> Unit, 
     var refreshedNetworks by remember { mutableStateOf<List<NearbyWifi>?>(null) }
     val networks = refreshedNetworks ?: cachedNetworks
     var ssid by rememberSaveable {
-        val current = currentWifi()?.takeIf { (s, b) -> hotspotOf(s, b) == null }?.first
+        val current = currentWifi()?.takeIf { [s, b] -> hotspotOf(s, b) == null }?.first
         mutableStateOf(current?.takeIf { networks.isEmpty() || networks.any { n -> n.ssid == it } }.orEmpty())
     }
     var picking by remember { mutableStateOf(false) }

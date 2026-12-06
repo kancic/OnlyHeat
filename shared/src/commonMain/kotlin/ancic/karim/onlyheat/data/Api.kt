@@ -1,5 +1,6 @@
 package ancic.karim.onlyheat.data
 
+import ancic.karim.onlyheat.ac.clearAcSession
 import com.russhwolf.settings.Settings
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
@@ -49,8 +50,10 @@ private val LOGGED_OUT = setOf(AUTH_EXPIRED, "No device found for requested auth
 
 internal fun apiError(message: String?) = if (message in LOGGED_OUT) AuthExpired() else ApiException(message ?: "Server error")
 
-/** The saved session, or null when logged out. For callers outside the app UI, e.g. home-screen widgets. */
-fun savedAuthKey(s: Settings): String? = s.getStringOrNull("authKey")
+/** The saved session, or null when logged out. */
+internal const val AUTH_KEY = "authKey"
+
+internal fun savedAuthKey(s: Settings): String? = s.getStringOrNull(AUTH_KEY)
 
 data class Pairing(val key: String, val serial: String?)
 
@@ -62,7 +65,23 @@ internal fun savePairing(s: Settings, pairing: Pairing) {
     startNoticeSession(s)
     val setting = controllerSerialSetting(pairing.key)
     if (pairing.serial == null) s.remove(setting) else s.putString(setting, pairing.serial)
-    s.putString("authKey", pairing.key)
+    s.putString(AUTH_KEY, pairing.key)
+}
+
+/**
+ * Clear controller state before allowing the next login. Ignore logout callbacks from an old session.
+ * Each part clears the keys it owns, next to where they are defined: a new per-session key goes there too.
+ */
+internal fun clearSession(s: Settings, key: String): Boolean {
+    if (savedAuthKey(s) != key) return false
+    s.clearControllerSession()
+    s.remove(controllerSerialSetting(key))
+    clearAwaySession(s)
+    clearWatch(s)
+    s.remove(AUTH_KEY)
+    clearSessionNotices(s)
+    s.clearAcSession()
+    return true
 }
 
 /** No usable reply after retries (network down, timeouts, empty/garbled bodies). */
@@ -81,7 +100,7 @@ class HeatApi(private val http: HttpClient = HttpClient { install(HttpTimeout) {
             if (attempt > 0) delay(1500L * attempt)
             try {
                 val body = http.submitFormWithBinaryData(BASE + path, formData {
-                    params.forEach { (k, v) -> append(k, v) }
+                    params.forEach { [k, v] -> append(k, v) }
                     append("lang", "en")
                 }).bodyAsText().let(json::parseToJsonElement)
                 val status = json.decodeFromJsonElement<Status>(body)
@@ -184,7 +203,7 @@ internal fun parsePoint(o: LogEntry) = Point(
 internal fun parseDay(o: DayLog): DaySummary {
     // A prediction sends predictedCurrentTemp, even blank; older firmware only a predictedOutsideTemp.
     val logs = o.logs.map { it to json.decodeFromJsonElement<LogEntry>(it) }
-    val (predictedLogs, observedLogs) = logs.partition { (raw, log) -> "predictedCurrentTemp" in raw || log.predictedOutsideTemp.num() != null }
+    val [predictedLogs, observedLogs] = logs.partition { [raw, log] -> "predictedCurrentTemp" in raw || log.predictedOutsideTemp.num() != null }
     val predicted = predictedLogs.map { it.second }
     val points = observedLogs.map { parsePoint(it.second) }
     // Flat on firmware 1.0.7.0.8; a real prediction since 1.0.9.2.0 (AccuWeather works again).

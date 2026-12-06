@@ -1,19 +1,14 @@
 package ancic.karim.onlyheat
 
-import ancic.karim.onlyheat.ac.AcCard
-import ancic.karim.onlyheat.ac.AcCloudAccount
-import ancic.karim.onlyheat.ac.AcViewModel
+import ancic.karim.onlyheat.feature.ac.AcCard
+import ancic.karim.onlyheat.feature.ac.AcCloudAccount
+import ancic.karim.onlyheat.feature.ac.AcViewModel
 import ancic.karim.onlyheat.ac.AcWifiAccess
 import ancic.karim.onlyheat.ac.LocalAcWifi
 import ancic.karim.onlyheat.ac.fighting
 import ancic.karim.onlyheat.data.HOTSPOT
-import ancic.karim.onlyheat.data.Update
-import ancic.karim.onlyheat.data.checkUpdate
-import ancic.karim.onlyheat.data.attempt
-import ancic.karim.onlyheat.data.clearSession
-import ancic.karim.onlyheat.data.noticeSession
-import ancic.karim.onlyheat.data.savePairing
-import ancic.karim.onlyheat.data.savedAuthKey
+import ancic.karim.onlyheat.data.AppUpdates
+import ancic.karim.onlyheat.data.HeatRepository
 import ancic.karim.onlyheat.feature.history.HistoryViewModel
 import ancic.karim.onlyheat.feature.settings.ControllerViewModel
 import ancic.karim.onlyheat.feature.history.HistoryTab
@@ -25,8 +20,8 @@ import ancic.karim.onlyheat.feature.rooms.RoomsTab
 import ancic.karim.onlyheat.feature.rooms.heatingOff
 import ancic.karim.onlyheat.feature.schedule.ScheduleScreen
 import ancic.karim.onlyheat.feature.settings.ControllerTab
-import ancic.karim.onlyheat.tv.TvDialogs
-import ancic.karim.onlyheat.tv.TvViewModel
+import ancic.karim.onlyheat.feature.tv.TvDialogs
+import ancic.karim.onlyheat.feature.tv.TvViewModel
 import ancic.karim.onlyheat.res.*
 import ancic.karim.onlyheat.ui.ChartIcon
 import ancic.karim.onlyheat.ui.HomeIcon
@@ -64,7 +59,6 @@ import androidx.navigation3.ui.defaultPopTransitionSpec
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
-import com.russhwolf.settings.Settings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -102,48 +96,37 @@ private enum class Tab(val label: StringResource, val icon: ImageVector) {
 }
 
 /**
+ * What needs the window or screen; what a platform does outside any screen is [PlatformHooks], given to [initKoin].
  * [requestLocalNetwork] asks for local-network access where the platform requires it (Android 17+).
  * [dynamicScheme] supplies a wallpaper-based scheme (Android 12+); null falls back to the orange palette.
- * [notify] shows a system notification when a change is rejected after the user left the app; the notice stays too.
- * [wakeAt] runs [endExpiredBoosts] at that time (epoch ms) even if the app is closed; without it, boosts end
- * while the app is visible or when it next starts.
- * [backgroundAlerts] turns periodic alert checks on/off; null hides the Alerts setting.
- * [notificationsAllowed] says whether alerts can be posted; while Alerts is on and they can't, a notice offers
- * [openNotificationSettings]. Checked whenever the app resumes (the permission dialog and settings pause it).
+ * [backgroundAlerts] turns periodic alert checks on/off (and asks to notify); null hides the Alerts setting.
  * [statusBarOnDark] switches the status bar icons to light while a screen draws something dark behind them.
  * [hasLocalNetwork] reports local-network access for AC discovery, or null if the platform can't tell.
  * [acWifi] spots reset ACs by their own Wi-Fi where the platform can scan Wi-Fi (Android); rechecked on resume.
- * [appVersion]: when set (release builds), a newer GitHub release is offered as a Rooms notice that runs [installUpdate].
  */
 @Composable
 fun App(
     requestLocalNetwork: suspend () -> Boolean = { true },
-    notify: (suspend (String) -> Unit)? = null,
-    wakeAt: ((Long) -> Unit)? = null,
     backgroundAlerts: ((Boolean) -> Unit)? = null,
-    notificationsAllowed: () -> Boolean = { true },
-    openNotificationSettings: () -> Unit = {},
     dynamicScheme: (@Composable (dark: Boolean) -> ColorScheme?)? = null,
     statusBarOnDark: (Boolean) -> Unit = {},
     scheduleTipRequests: Flow<Unit> = emptyFlow(),
     hasLocalNetwork: () -> Boolean? = { true },
     acWifi: AcWifiAccess? = null,
-    appVersion: String? = null,
-    installUpdate: suspend (Update, onProgress: (Float) -> Unit) -> Unit = { _, _ -> },
 ) {
     if (acWifi != null) LifecycleResumeEffect(acWifi) { acWifi.recheck(); onPauseOrDispose {} }
     OnlyHeatTheme(dynamicScheme) { CompositionLocalProvider(LocalAcWifi provides acWifi) {
         Surface(Modifier.fillMaxSize()) {
-            val settings = koinInject<Settings>()
-            var key by remember { mutableStateOf(savedAuthKey(settings)) }
+            val repo = koinInject<HeatRepository>()
+            var key by remember { mutableStateOf(repo.savedKey) }
             val k = key
             if (k == null) LoginScreen(
                 requestLocalNetwork,
                 statusBarOnDark
-            ) { pairing -> savePairing(settings, pairing); key = pairing.key }
-            else Main(k, requestLocalNetwork, hasLocalNetwork, notify, wakeAt, backgroundAlerts, notificationsAllowed, openNotificationSettings, scheduleTipRequests, appVersion, installUpdate) {
-                clearSession(settings, k)
-                key = savedAuthKey(settings) // null after this logout; another login's key if the session changed elsewhere
+            ) { pairing -> repo.savePairing(pairing); key = pairing.key }
+            else Main(k, requestLocalNetwork, hasLocalNetwork, backgroundAlerts, scheduleTipRequests) {
+                repo.clearSession(k)
+                key = repo.savedKey // null after this logout; another login's key if the session changed elsewhere
             }
         }
     } }
@@ -160,30 +143,21 @@ private fun Main(
     key: String,
     requestLocalNetwork: suspend () -> Boolean,
     hasLocalNetwork: () -> Boolean?,
-    notify: (suspend (String) -> Unit)?,
-    wakeAt: ((Long) -> Unit)?,
     backgroundAlerts: ((Boolean) -> Unit)?,
-    notificationsAllowed: () -> Boolean,
-    openNotificationSettings: () -> Unit,
     scheduleTipRequests: Flow<Unit>,
-    appVersion: String?,
-    installUpdate: suspend (Update, onProgress: (Float) -> Unit) -> Unit,
     onLogout: () -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val settings = koinInject<Settings>()
+    val repo = koinInject<HeatRepository>()
     val acWifi = LocalAcWifi.current
-    val session = noticeSession(settings)
+    val session = repo.noticeSession
     // This session's ViewModels live in their own store, cleared on logout (Main leaves while no key is saved),
     // so old sessions' models don't pile up in the activity's store; a recreation keeps them.
     val store = viewModel { SessionStore() }
-    DisposableEffect(store) { onDispose { if (savedAuthKey(settings) != key) store.viewModelStore.clear() } }
+    DisposableEffect(store) { onDispose { if (repo.savedKey != key) store.viewModelStore.clear() } }
     val model = koinViewModel<HomeViewModel>(viewModelStoreOwner = store, key = "home:$session:$key") { parametersOf(key) }
     model.visible = { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
-    model.notify = notify
-    model.wakeAt = wakeAt
-    model.openNotificationSettings = openNotificationSettings
-    LifecycleResumeEffect(model) { model.notificationsAllowed = notificationsAllowed(); onPauseOrDispose {} }
+    LifecycleResumeEffect(model) { model.recheckNotifications(); onPauseOrDispose {} }
     val acs = koinViewModel<AcViewModel>(viewModelStoreOwner = store, key = "ac:$session:$key") { parametersOf(key) }
     val historyModel = koinViewModel<HistoryViewModel>(viewModelStoreOwner = store, key = "history:$session:$key") { parametersOf(key) }
     val controller = koinViewModel<ControllerViewModel>(viewModelStoreOwner = store, key = "controller:$session:$key") { parametersOf(key) }
@@ -222,21 +196,14 @@ private fun Main(
                         delay(2.minutes)
                     }
                 }
-                model.refreshOnResume()
-                // Slow poll, only while the Rooms tab is on screen
-                while (true) { delay(2.minutes); model.pollRooms() }
-            } else {
-                model.syncOnResume()
-                if (model.home == null) model.reloadRooms().join() // the Rooms load was cancelled by leaving it; History needs the rooms
-            }
+                model.keepRoomsFresh()
+            } else model.syncForOtherTabs()
         }
     }
     var showScheduleTip by rememberSaveable { mutableStateOf(false) }
     val host = model.home?.ip ?: HOTSPOT
-    model.installUpdate = installUpdate
-    LaunchedEffect(model) {
-        if (model.update == null) model.update = appVersion?.let { v -> attempt { checkUpdate(v) }.getOrNull() }
-    }
+    val updates = koinInject<AppUpdates>()
+    LaunchedEffect(updates) { updates.check() }
     LaunchedEffect(scheduleTipRequests) {
         scheduleTipRequests.collect { showScheduleTip = true }
     }

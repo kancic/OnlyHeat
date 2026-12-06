@@ -1,16 +1,15 @@
-package ancic.karim.onlyheat.ac
+package ancic.karim.onlyheat.feature.ac
+
+import ancic.karim.onlyheat.ac.*
 
 import ancic.karim.onlyheat.data.Log
 import ancic.karim.onlyheat.data.attempt
-import ancic.karim.onlyheat.data.decodeSet
 import ancic.karim.onlyheat.data.nowSeconds
-import ancic.karim.onlyheat.data.savedAuthKey
 import ancic.karim.onlyheat.res.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.russhwolf.settings.Settings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
@@ -21,12 +20,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.jetbrains.compose.resources.getString
 
-private const val AC_MINIMIZED = "ac.minimized2" // renamed so everyone starts minimized
-private const val AC_AWAY = "away.acPairings" // under "away.": logout clears it with the rest of Away
-
 /** AC state for the Rooms tab. Outlives tab switches like [HomeViewModel]. */
 internal class AcViewModel(
-    private val settings: Settings,
     private val key: String,
     private val acs: AcRepository,
     private val registerAc: suspend (LinkedAc) -> Boolean = acs::addToCloud,
@@ -49,7 +44,7 @@ internal class AcViewModel(
     private var discoveryEnabled = false
     private var scanWifi = false // from the last [refresh]
     /** The found card shrunk to one row. It can't be hidden: an unpaired AC stays on offer. */
-    var minimized by mutableStateOf(settings.getBoolean(AC_MINIMIZED, true))
+    var minimized by mutableStateOf(acs.minimized)
         private set
     var snackbar: SnackbarHostState? = null
     /** The room's AC; null without one. */
@@ -128,7 +123,7 @@ internal class AcViewModel(
         reading.withLock { coroutineScope {
             this@AcViewModel.scanWifi = scanWifi
             if ((canScan ?: discoveryEnabled) && !binding && !discovering) launch { updateFound(force = forceScan) }
-            linked.forEach { (id, ac) ->
+            linked.forEach { [id, ac] ->
                 val revision = revisions[id]
                 if (id in awayRooms || pending[id]?.isActive == true) return@forEach
                 launch {
@@ -163,7 +158,7 @@ internal class AcViewModel(
                 launch { snackbar?.showSnackbar(getString(Res.string.ac_bind_failed)) }
                 return@launch
             }
-            if (savedAuthKey(settings) == key) {
+            if (acs.isCurrent(key)) {
                 linked[roomId]?.let { old -> found += old.asFound() } // replaced: offer it again
                 invalidate(roomId)
                 acs.link(key, roomId, bound)
@@ -265,7 +260,7 @@ internal class AcViewModel(
 
     fun minimize(on: Boolean) {
         minimized = on
-        settings.putBoolean(AC_MINIMIZED, on)
+        acs.minimized = on
     }
 
     fun unlink(roomId: String) {
@@ -301,16 +296,15 @@ internal class AcViewModel(
             acs.apply(unit, change, current)
         },
     ): Set<String> {
-        if (savedAuthKey(settings) != key) return emptySet()
-        settings.remove("away.ac") // old snapshots stored room IDs, which cannot identify the original AC
-        val saved = decodeSet(settings.getString(AC_AWAY, "")).toMutableSet()
+        if (!acs.isCurrent(key)) return emptySet()
+        val saved = acs.awayPairings.toMutableSet()
         if (away) {
             saved.clear()
-            settings.remove(AC_AWAY)
+            acs.awayPairings = saved
         }
         val failed = mutableSetOf<String>()
         coroutineScope {
-            for ((room, ac) in acs.linked(key)) {
+            for ([room, ac] in acs.linked(key)) {
                 if (!away && ac.id !in saved) continue
                 awayRooms += room
                 launch {
@@ -327,11 +321,11 @@ internal class AcViewModel(
                             }
                         }
                         if (acs.linked(key, room)?.id != ac.id) return@launch
-                        result.onSuccess { (state, changed) ->
+                        result.onSuccess { [state, changed] ->
                             states[room] = state
                             if (away && changed) {
                                 saved += ac.id
-                                settings.putString(AC_AWAY, saved.joinToString(","))
+                                acs.awayPairings = saved
                             }
                         }.onFailure {
                             states[room] = (it as? AcUnreachable)?.actual
@@ -345,7 +339,7 @@ internal class AcViewModel(
             }
         }
         // shortcut: return tries once, revisit if the UI offers an explicit retry for unreachable units.
-        if (!away && savedAuthKey(settings) == key) settings.remove(AC_AWAY)
+        if (!away && acs.isCurrent(key)) acs.awayPairings = emptySet()
         linked = acs.linked(key)
         return failed
     }

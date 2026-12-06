@@ -25,7 +25,7 @@ private fun activeNetwork(manager: ConnectivityManager): Pair<Network, NetworkCa
 internal actual suspend fun currentLanConnection(): LanConnection? {
     val context = androidContextOrNull() ?: return null
     val manager = context.getSystemService(ConnectivityManager::class.java) ?: return null
-    val (network, caps) = activeNetwork(manager) ?: return null
+    val [network, caps] = activeNetwork(manager) ?: return null
     val wifi = lanWifi(manager, network, caps) ?: return null
     val withVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
     val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
@@ -39,7 +39,7 @@ internal actual suspend fun currentLanConnection(): LanConnection? {
                     proxy(Proxy.NO_PROXY)
                     addNetworkInterceptor { chain ->
                         val request = chain.request()
-                        val (active, capabilities) = activeNetwork(manager) ?: throw IOException("Wi-Fi is unavailable")
+                        val [active, capabilities] = activeNetwork(manager) ?: throw IOException("Wi-Fi is unavailable")
                         if (active != network || lanWifi(manager, active, capabilities) != wifi ||
                             (withVpn && (vpnTakesAddress(manager, active, InetAddresses.parseNumericAddress(request.url.host)) ||
                                 manager.getLinkProperties(wifi)?.linkAddresses.orEmpty().none {

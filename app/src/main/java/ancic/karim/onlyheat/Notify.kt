@@ -57,3 +57,11 @@ fun Context.notifyHeat(text: String, alert: Boolean = false, acLinks: List<Strin
     )
     return true
 }
+
+/** Alerts can be posted: notifications allowed and the alerts channel not turned off. Denied, revoked or no longer
+ *  asked: the Rooms tab shows a notice that leads to the app's notification settings. */
+fun Context.notificationsAllowed(): Boolean {
+    val manager = getSystemService(NotificationManager::class.java)
+    return manager.areNotificationsEnabled() &&
+        manager.getNotificationChannel(ALERTS_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+}

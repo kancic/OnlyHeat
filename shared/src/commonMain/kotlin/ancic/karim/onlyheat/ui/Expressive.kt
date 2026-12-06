@@ -163,7 +163,7 @@ internal fun MorphBlob(
         modifier.drawWithContent {
             morph.toPath(progress.coerceIn(0f, 1f), path) // unit square; spring overshoot clamped
             val t = turn?.value ?: 0f
-            val (w, h) = size
+            val [w, h] = size
             rotate(t) {
                 scale(w, h, pivot = Offset.Zero) {
                     drawPath(path, color)
@@ -203,7 +203,7 @@ class GroupScope internal constructor() {
 internal fun Group(content: GroupScope.() -> Unit) {
     val items = GroupScope().apply(content).items
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        items.forEachIndexed { i, (k, item) ->
+        items.forEachIndexed { i, [k, item] ->
             val top = if (i == 0) 28.dp else 6.dp
             val bottom = if (i == items.lastIndex) 28.dp else 6.dp
             key(k) { CompositionLocalProvider(LocalCardShape provides RoundedCornerShape(top, top, bottom, bottom), content = item) }
@@ -216,7 +216,7 @@ internal fun Group(content: GroupScope.() -> Unit) {
 @Composable
 internal fun Badge(icon: ImageVector, shape: RoundedPolygon, accent: Int = 0, ink: Color? = null, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    val (fill, onFill) = when {
+    val [fill, onFill] = when {
         ink != null -> ink.copy(alpha = 0.12f) to ink
         accent % 3 == 0 -> scheme.primary to scheme.onPrimary
         accent % 3 == 1 -> scheme.tertiary to scheme.onTertiary

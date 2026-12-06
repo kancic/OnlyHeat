@@ -2,11 +2,6 @@ package ancic.karim.onlyheat.feature.settings
 
 import ancic.karim.onlyheat.ac.AcWifiAccess
 import ancic.karim.onlyheat.ac.LocalAcWifi
-import ancic.karim.onlyheat.data.FIRMWARE
-import ancic.karim.onlyheat.data.alertsEnabled
-import ancic.karim.onlyheat.data.coldSetting
-import ancic.karim.onlyheat.data.firmwareRevision
-import ancic.karim.onlyheat.data.warmSetting
 import ancic.karim.onlyheat.res.*
 import ancic.karim.onlyheat.ui.AcIcon
 import ancic.karim.onlyheat.ui.BellIcon
@@ -33,7 +28,6 @@ import ancic.karim.onlyheat.ui.collapsingBar
 import ancic.karim.onlyheat.ui.isDark
 import ancic.karim.onlyheat.ui.onCardTonal
 import ancic.karim.onlyheat.ui.pinComplete
-import ancic.karim.onlyheat.ui.resetTips
 import ancic.karim.onlyheat.ui.shared
 import ancic.karim.onlyheat.ui.springIn
 import androidx.compose.foundation.background
@@ -48,13 +42,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.russhwolf.settings.Settings
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
-import org.koin.compose.koinInject
-import ancic.karim.onlyheat.tv.TvCard
-import ancic.karim.onlyheat.tv.TvViewModel
+import ancic.karim.onlyheat.feature.tv.TvCard
+import ancic.karim.onlyheat.feature.tv.TvViewModel
 
 /** Settings tab: the controller (cloud check and its local dashboard), then app settings and the account. */
 @Composable
@@ -64,7 +56,6 @@ internal fun ControllerTab(
     snackbar: SnackbarHostState, backgroundAlerts: ((Boolean) -> Unit)?, onRestarted: () -> Unit,
     onLogout: () -> Unit, tv: TvViewModel, openSchedule: () -> Unit,
 ) {
-    val settings = koinInject<Settings>()
     val acWifi = LocalAcWifi.current
     val controllerPicker = rememberLanControllerPicker()
     m.host = host
@@ -72,7 +63,7 @@ internal fun ControllerTab(
     val ui = LocalUi(requestLocalNetwork, controllerPicker) { snackbar.showSnackbar(it) }
     var confirmRestart by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val firmware = remember(firmwareRevision) { settings.getStringOrNull(FIRMWARE) }
+    val firmware = m.firmware
     fun restart() { scope.launch { m.restart(ui, onRestarted) } }
 
     val scroll = collapsingBar()
@@ -151,19 +142,19 @@ internal fun ControllerTab(
             SectionHeading(stringResource(Res.string.settings_app), modifier = Modifier.padding(top = 12.dp))
 
             Group {
-            if (backgroundAlerts != null) item("alerts") { AlertsCard(Modifier.springIn(5), settings, backgroundAlerts) }
+            if (backgroundAlerts != null) item("alerts") { AlertsCard(Modifier.springIn(5), m, backgroundAlerts) }
 
             acWifi?.let { access -> item("acWifi") { AcWifiCard(Modifier.springIn(6), access) } }
 
             if (tv.responding) item("tv") { TvCard(Modifier.springIn(6), tv, requestLocalNetwork) { snackbar.showSnackbar(it) } }
 
-            item("limits") { LimitsCard(Modifier.springIn(6), settings, alerts = backgroundAlerts != null) }
+            item("limits") { LimitsCard(Modifier.springIn(6), m, alerts = backgroundAlerts != null) }
 
             item("tips") {
             val tipsAgain = stringResource(Res.string.tips_again_done)
             Section(stringResource(Res.string.tips_title), stringResource(Res.string.tips_desc), LightbulbIcon,
                 MaterialShapes.Sunny, accent = 2, modifier = Modifier.springIn(7)) {
-                FilledTonalButton({ resetTips(settings); scope.launch { snackbar.showSnackbar(tipsAgain) } }, shapes = ButtonDefaults.shapes(), colors = onCardTonal()) {
+                FilledTonalButton({ m.resetTips(); scope.launch { snackbar.showSnackbar(tipsAgain) } }, shapes = ButtonDefaults.shapes(), colors = onCardTonal()) {
                     Text(stringResource(Res.string.tips_again))
                 }
             }
@@ -216,11 +207,10 @@ private fun goodColors(): Pair<Color, Color> =
 
 /** Background checks: controller offline, room too cold, open window, not warming up, too hot, AC tip. The check itself is in Watch.kt. */
 @Composable
-private fun AlertsCard(modifier: Modifier, settings: Settings, enable: (Boolean) -> Unit) {
-    var on by remember { mutableStateOf(alertsEnabled(settings)) }
+private fun AlertsCard(modifier: Modifier, m: ControllerViewModel, enable: (Boolean) -> Unit) {
     Section(stringResource(Res.string.alerts_title), stringResource(Res.string.alerts_desc), BellIcon, MaterialShapes.Clover8Leaf,
         modifier = modifier) {
-        Switch(on, { on = it; settings.putBoolean("alerts.on", it); enable(it) })
+        Switch(m.alertsEnabled, { m.alertsEnabled = it; enable(it) })
     }
 }
 
@@ -242,20 +232,18 @@ private fun AcWifiCard(modifier: Modifier, access: AcWifiAccess) {
 
 /** Always shown: Too warm also drives the AC tip and caps the AC's cooling, with alerts on or off. */
 @Composable
-private fun LimitsCard(modifier: Modifier, settings: Settings, alerts: Boolean) {
-    var cold by remember { mutableStateOf(coldSetting(settings)) }
-    var warm by remember { mutableStateOf(warmSetting(settings)) }
+private fun LimitsCard(modifier: Modifier, m: ControllerViewModel, alerts: Boolean) {
     Section(
         stringResource(Res.string.limits_title), stringResource(if (alerts) Res.string.limits_desc else Res.string.limits_desc_no_alerts),
         ThermostatIcon, MaterialShapes.Pill, accent = 1, modifier = modifier,
         below = {
             Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(Res.string.alerts_cold), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                TempStepper(cold, { cold = it; settings.putDouble("alerts.cold", it) }, buttonSize = 44.dp)
+                TempStepper(m.coldLimit, { m.coldLimit = it }, buttonSize = 44.dp)
             }
             Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(Res.string.alerts_warm), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                TempStepper(warm, { warm = it; settings.putDouble("alerts.warm", it) }, buttonSize = 44.dp)
+                TempStepper(m.warmAbove, { m.warmAbove = it }, buttonSize = 44.dp)
             }
         },
     )
@@ -307,8 +295,8 @@ private fun DiagnosticsCard(
 
     // Tinted only once checked: green while the cloud works (away from home the local check failing is normal),
     // red when nothing or only the local dashboard answers; an unverified dashboard is a question, not a result.
-    val (good, onGood) = goodColors()
-    val (container, ink) = when {
+    val [good, onGood] = goodColors()
+    val [container, ink] = when {
         cloud == Link.Unknown || local == Link.Unverified -> MaterialTheme.colorScheme.surfaceContainerHigh.let { it to contentColorFor(it) }
         cloud == Link.Ok -> good to onGood
         else -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer

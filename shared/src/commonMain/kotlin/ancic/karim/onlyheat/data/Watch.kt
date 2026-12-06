@@ -3,8 +3,6 @@ package ancic.karim.onlyheat.data
 import ancic.karim.onlyheat.ac.AcState
 import ancic.karim.onlyheat.ac.LinkedAc
 import ancic.karim.onlyheat.ac.acTipState
-import ancic.karim.onlyheat.ac.clearAcLinks
-import ancic.karim.onlyheat.ac.greeSignOut
 import ancic.karim.onlyheat.ac.linkedAc
 import ancic.karim.onlyheat.res.*
 import com.russhwolf.settings.Settings
@@ -12,80 +10,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import org.jetbrains.compose.resources.getString
-import kotlin.time.Clock
-import kotlin.uuid.Uuid
 
-// Away mode, room boosts and background alerts. State lives in Settings so the app, the widget and the
-// Android background worker all see the same thing.
-
-internal fun nowSeconds() = Clock.System.now().epochSeconds
-
-private fun Double?.enc() = this?.let(::fmt) ?: "off"
-private fun String.dec(): Double? = if (this == "off") null else toDoubleOrNull()
-
-// Settings only hold strings: maps as "k=v,k=v", sets as "a,b".
-private fun <V> encodeMap(m: Map<String, V>, enc: (V) -> String) = m.entries.joinToString(",") { "${it.key}=${enc(it.value)}" }
-private fun decodeMap(v: String) = v.split(',').filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }
-internal fun decodeSet(v: String) = v.split(',').filter { it.isNotEmpty() }.toSet()
-
-// ---------- Away ----------
-
-/** Targets to restore on "I'm back", or null when not away. */
-internal fun awaySaved(s: Settings): Map<String, Double?>? = s.getStringOrNull("away.saved")?.let { v ->
-    decodeMap(v).mapValues { it.value.dec() }
-}
-
-internal fun saveAway(s: Settings, saved: Map<String, Double?>?) {
-    if (saved == null) s.remove("away.saved")
-    else s.putString("away.saved", encodeMap(saved) { it.enc() })
-}
-
-// ---------- Boost ----------
-
-/** [room] runs at [target] until [until] (epoch seconds), then goes back to [restore] (null = off). */
-data class Boost(val room: String, val until: Long, val target: Double, val restore: Double?)
-
-internal fun loadBoosts(s: Settings): List<Boost> = s.keys.filter { it.startsWith("boost.") }.mapNotNull { k ->
-    val p = s.getStringOrNull(k)?.split('|') ?: return@mapNotNull null
-    if (p.size != 3) return@mapNotNull null
-    Boost(k.removePrefix("boost."), p[0].toLongOrNull() ?: return@mapNotNull null, p[1].toDoubleOrNull() ?: return@mapNotNull null, p[2].dec())
-}
-
-internal fun putBoost(s: Settings, b: Boost) = s.putString("boost.${b.room}", "${b.until}|${fmt(b.target)}|${b.restore.enc()}")
-internal fun removeBoost(s: Settings, room: String) = s.remove("boost.$room")
-
-/**
- * Ends boosts whose time is up: restores the old target, unless the user changed the target meanwhile.
- * Safe to call from the app or Android worker. Throws if the cloud can't be reached, so callers retry.
- */
-suspend fun endExpiredBoosts(repo: HeatRepository, key: String?, s: Settings) {
-    key ?: return
-    val due = loadBoosts(s).filter { it.until <= nowSeconds() }
-    if (due.isEmpty()) return
-    val rooms = repo.home(key).rooms.associateBy { it.id }
-    // The app may extend or stop a boost while this runs: only touch the one that was loaded.
-    fun unchanged(b: Boost) = loadBoosts(s).find { it.room == b.room } == b
-    for (b in due) {
-        if (!unchanged(b)) continue
-        if (rooms[b.room]?.target == b.target) repo.setTemp(key, b.room, b.restore)
-        if (unchanged(b)) removeBoost(s, b.room)
-    }
-}
-
-/** Clear controller state before allowing the next login. Ignore logout callbacks from an old session. */
-internal fun clearSession(s: Settings, key: String): Boolean {
-    if (savedAuthKey(s) != key) return false
-    s.remove(SAVED_LAN_TARGET)
-    savePin(s, null) // the dashboard PIN belongs to the controller just logged out of
-    s.remove("allTarget")
-    s.remove(controllerSerialSetting(key))
-    s.keys.filter { k -> listOf("away.", "boost.", "watch.", "lastTarget.").any(k::startsWith) }.forEach(s::remove)
-    s.remove("authKey")
-    clearSessionNotices(s)
-    s.clearAcLinks()
-    greeSignOut(s) // only reached the ACs just unpaired
-    return true
-}
+// Background alerts: the Android worker's check, and the limits it uses. What the last check saw lives in Settings
+// so the app shows the same window and not-warming notices.
 
 // ---------- Alerts ----------
 
@@ -200,7 +127,7 @@ internal fun loadWatch(s: Settings) = WatchState(
     stuck = decodeSet(s.getString("watch.stuck", "")),
     hot = decodeSet(s.getString("watch.hot", "")),
     warm = decodeSet(s.getString("watch.warm", "")),
-    warmFrom = decodeMap(s.getString("watch.warmFrom", "")).mapNotNull { (k, v) ->
+    warmFrom = decodeMap(s.getString("watch.warmFrom", "")).mapNotNull { [k, v] ->
         val t = v.substringBefore('@').toDoubleOrNull() ?: return@mapNotNull null
         k to (t to (v.substringAfter('@').toLongOrNull() ?: return@mapNotNull null))
     }.toMap(),
@@ -220,22 +147,29 @@ internal fun saveWatch(s: Settings, w: WatchState) {
     s.putLong("watch.lastAt", w.lastAt)
 }
 
+/** Logout: what the background check saw belongs to the controller just unpaired; the alert settings stay. */
+internal fun clearWatch(s: Settings) = s.keys.filter { it.startsWith("watch.") }.forEach(s::remove)
+
 /** Below this a room triggers a cold alert; null = off. */
-internal fun coldSetting(s: Settings) = s.getDouble("alerts.cold", 12.0)
+internal const val ALERTS_ON = "alerts.on"
+internal const val ALERTS_COLD = "alerts.cold"
+internal const val ALERTS_WARM = "alerts.warm"
+
+internal fun coldSetting(s: Settings) = s.getDouble(ALERTS_COLD, 12.0)
 /** At or above this, on a day at least as warm outside, a room triggers the AC tip. */
-internal fun warmSetting(s: Settings) = s.getDouble("alerts.warm", AC_ABOVE)
+internal fun warmSetting(s: Settings) = s.getDouble(ALERTS_WARM, AC_ABOVE)
 internal fun coldLimit(s: Settings): Double? = coldSetting(s).takeIf { it > 0 }
 /** Below the cold-alert temperature right now: the room cards and details show frost. */
 internal fun isCold(room: Room, s: Settings): Boolean = coldLimit(s).let { it != null && room.current != null && room.current < it }
 
-fun alertsEnabled(s: Settings) = s.getBoolean("alerts.on", false)
+internal fun alertsEnabled(s: Settings) = s.getBoolean(ALERTS_ON, false)
 
 /** A notification to post; [acLinks] identify the pairings it can offer to turn on. Once a [firmware] note is
  *  posted, pass its version to [markFirmwareNotified]: until then every check offers it again. */
 data class AlertNote(val text: String, val acLinks: List<String> = emptyList(), val firmware: String? = null)
 
 /** One background check: returns what to notify. Called by the Android worker every ~20 minutes. */
-suspend fun checkAlerts(repo: HeatRepository, s: Settings): List<AlertNote> = checkAlerts(repo, s, ::acTipState)
+internal suspend fun checkAlerts(repo: HeatRepository, s: Settings): List<AlertNote> = checkAlerts(repo, s, ::acTipState)
 
 internal suspend fun checkAlerts(repo: HeatRepository, s: Settings, readAc: suspend (LinkedAc) -> AcState?): List<AlertNote> {
     val key = savedAuthKey(s) ?: return emptyList()
@@ -254,7 +188,7 @@ internal suspend fun checkAlerts(repo: HeatRepository, s: Settings, readAc: susp
         }
     }
     if (savedAuthKey(s) != key) return emptyList()
-    val (next, alerts) = watch(loadWatch(s), home, offline, coldLimit(s), nowSeconds(), warmAbove)
+    val [next, alerts] = watch(loadWatch(s), home, offline, coldLimit(s), nowSeconds(), warmAbove)
     val suppressed = mutableSetOf<String>()
     val notes = alerts.mapNotNull { alert ->
         if (alert !is Alert.UseAc) return@mapNotNull AlertNote(alertText(alert))
@@ -276,7 +210,7 @@ internal suspend fun checkAlerts(repo: HeatRepository, s: Settings, readAc: susp
     // The controller updates itself at night; it can only be asked while the phone is on its Wi-Fi.
     savedControllerFirmware(s)?.let { s.noteFirmware(it) }
     // Also a change the app noticed first (it reads the version whenever it talks to the controller).
-    val firmware = unnotifiedFirmwareChange(s)?.let { (old, new) ->
+    val firmware = unnotifiedFirmwareChange(s)?.let { [old, new] ->
         AlertNote(getString(Res.string.alert_firmware, old, new), firmware = new)
     }
     return notes + listOfNotNull(firmware)
@@ -291,38 +225,3 @@ private suspend fun alertText(a: Alert) = when (a) {
     is Alert.TooHot -> getString(Res.string.alert_too_hot, a.room, fmt1(a.temp), fmt1(a.target))
     is Alert.UseAc -> getString(Res.string.alert_use_ac, a.rooms.joinToString(", ") { it.name }, fmt1(a.outside))
 }
-
-// A temperature change the controller ignored or that failed, per room, from the app or the widget. Kept in
-// settings so it waits for the user without the notification permission; gone when closed or the room is changed.
-private const val WRITE_NOTICE = "notice.write."
-private const val OPERATION_NOTICE = "notice.operation."
-private const val NOTICE_SESSION = "noticeSession"
-
-internal enum class OperationNotice { AwayFailed, BackFailed, AwayKept, AcOff, AcOn, AllFailed }
-
-fun noticeSession(settings: Settings) = settings.getStringOrNull(NOTICE_SESSION)
-
-internal fun startNoticeSession(settings: Settings) {
-    clearSessionNotices(settings)
-    settings.putString(NOTICE_SESSION, Uuid.random().toString())
-}
-
-internal fun clearSessionNotices(settings: Settings) {
-    settings.remove(NOTICE_SESSION)
-    settings.keys.filter { it.startsWith(WRITE_NOTICE) || it.startsWith(OPERATION_NOTICE) }.forEach(settings::remove)
-}
-
-fun saveWriteNotice(settings: Settings, roomId: String, text: String?) =
-    if (text == null) settings.remove(WRITE_NOTICE + roomId) else settings.putString(WRITE_NOTICE + roomId, text)
-
-internal fun loadWriteNotices(settings: Settings): Map<String, String> =
-    settings.keys.filter { it.startsWith(WRITE_NOTICE) }.associate { it.removePrefix(WRITE_NOTICE) to settings.getString(it, "") }
-
-internal fun saveOperationNotice(settings: Settings, notice: OperationNotice, text: String?) {
-    val key = OPERATION_NOTICE + notice.name
-    if (text == null) settings.remove(key) else settings.putString(key, text)
-}
-
-internal fun loadOperationNotices(settings: Settings) = OperationNotice.entries.mapNotNull { notice ->
-    settings.getStringOrNull(OPERATION_NOTICE + notice.name)?.let { notice to it }
-}.toMap()

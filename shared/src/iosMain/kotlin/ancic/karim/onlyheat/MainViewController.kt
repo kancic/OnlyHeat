@@ -1,8 +1,7 @@
 package ancic.karim.onlyheat
 
-import ancic.karim.onlyheat.data.FIRMWARE
+import ancic.karim.onlyheat.data.ControllerRepository
 import androidx.compose.ui.window.ComposeUIViewController
-import com.russhwolf.settings.Settings
 import org.koin.mp.KoinPlatform
 import kotlin.experimental.ExperimentalNativeApi
 
@@ -15,6 +14,6 @@ fun MainViewController() = run {
     initSentry(Platform.isDebugBinary)
     initKoin()
     ComposeUIViewController {
-        App(hasLocalNetwork = { true.takeIf { KoinPlatform.getKoin().get<Settings>().hasKey(FIRMWARE) } })
+        App(hasLocalNetwork = { true.takeIf { KoinPlatform.getKoin().get<ControllerRepository>().firmware != null } })
     }
 }

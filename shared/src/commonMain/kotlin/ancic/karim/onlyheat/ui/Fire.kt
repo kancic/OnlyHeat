@@ -134,7 +134,7 @@ internal fun Modifier.drift(on: Boolean, color: Color, seed: Any? = null): Modif
     return drawBehind {
         val t = loop.t
         val a = loop.a
-        val (w, h) = size
+        val [w, h] = size
         repeat(6) { i ->
             val p = (t * (1 + i % 2) + i * 0.618f) % 1f // whole-number speeds: loops seamlessly
             val s = (12f + i % 3 * 6f).dp.toPx()
@@ -170,7 +170,7 @@ internal fun Modifier.night(
 ): Modifier {
     val loop = loop(on, seed) ?: return this
     return drawWithCache {
-        val (w, h) = size
+        val [w, h] = size
         val dp = 1.dp.toPx()
         val rnd = Random(seed.hashCode())
         val stars = List(10) { Offset(w * rnd.nextFloat(), h * rnd.nextFloat()) to (3f + rnd.nextFloat() * 4f) * dp }
@@ -184,7 +184,7 @@ internal fun Modifier.night(
             val a = loop.a
             val t = loop.t
             drawRect(dusk, alpha = a)
-            stars.forEachIndexed { i, (p, size) ->
+            stars.forEachIndexed { i, [p, size] ->
                 val tw = 0.35f + 0.65f * (0.5f + 0.5f * sin((t * (1 + i % 3) + i * 0.37f) * TAU))
                 drawPath(star(p, size * (0.7f + 0.3f * tw)), Moon.copy(alpha = 0.55f * tw * a))
             }
@@ -266,7 +266,7 @@ private val Cool = Color(0xFF4FB4FF)
 internal fun Modifier.chill(on: Boolean, seed: Any? = null): Modifier {
     val loop = loop(on, seed, LOOP_MS * 2) ?: return this
     return drawWithCache {
-      val (w, h) = size
+      val [w, h] = size
       val dp = 1.dp.toPx()
       val band = Brush.verticalGradient(listOf(Ice.copy(alpha = 0.22f), Color.Transparent), endY = h * 0.45f)
       onDrawBehind {
@@ -298,7 +298,7 @@ internal fun Modifier.chill(on: Boolean, seed: Any? = null): Modifier {
 internal fun Modifier.tug(on: Boolean, seed: Any? = null): Modifier {
     val loop = loop(on, seed, LOOP_MS * 2) ?: return this
     return drawWithCache {
-      val (w, h) = size
+      val [w, h] = size
       val edge = Path()
       val warm = Path()
       // Built once over 0..1 and stretched to the moving line each frame, instead of a new gradient per frame.
@@ -387,10 +387,10 @@ private fun frostShards(size: Size, seed: Int, dp: Float): List<Shard> {
             grow(from + (to - from) * f, angle + side * PI.toFloat() / 3, len * (0.35f + rnd.nextFloat() * 0.2f), birth + GROW * f * 0.6f, depth + 1)
         }
     }
-    val (w, h) = size
+    val [w, h] = size
     val q = PI.toFloat() / 4
     listOf(Offset(0f, 0f) to q, Offset(w, 0f) to 3 * q, Offset(0f, h) to -q, Offset(w, h) to -3 * q)
-        .forEach { (c, a) -> grow(c, a + (rnd.nextFloat() - 0.5f) * 0.4f, h * 0.55f, 0f, 0) }
+        .forEach { [c, a] -> grow(c, a + (rnd.nextFloat() - 0.5f) * 0.4f, h * 0.55f, 0f, 0) }
     repeat(3) { // a few more along the top and bottom edges
         val x = w * (0.25f + it * 0.25f) + (rnd.nextFloat() - 0.5f) * w * 0.1f
         val top = it % 2 == 0
@@ -406,7 +406,7 @@ private fun DrawScope.drawFire(t: Float, strength: Float, sparks: List<Path>) {
     val h = size.height
     // Spring overshoot lifts the fire a touch above its rest height, then it settles.
     translate(top = h * (1 - strength.coerceAtMost(1.2f)) * 0.6f) {
-        Layers.forEachIndexed { layer, (color, alpha, maxH) ->
+        Layers.forEachIndexed { layer, [color, alpha, maxH] ->
             drawPath(flamePath(w, h, maxH * h, t, layer), color.copy(alpha = alpha * strength.coerceIn(0f, 1f)))
         }
     }

@@ -1,9 +1,12 @@
 package ancic.karim.onlyheat.feature.room
 
+import ancic.karim.onlyheat.data.ControllerRepository
 import ancic.karim.onlyheat.data.HeatRepository
 import ancic.karim.onlyheat.data.Point
+import ancic.karim.onlyheat.data.Room
 import ancic.karim.onlyheat.data.Smart
 import ancic.karim.onlyheat.data.attempt
+import ancic.karim.onlyheat.data.hasThermalIntelligence
 import ancic.karim.onlyheat.ui.errorText
 import androidx.compose.runtime.*
 import androidx.lifecycle.ViewModel
@@ -16,8 +19,12 @@ import kotlin.time.TimeSource
 
 /** One room screen's chart and smart-heating state, kept across recreation (theme, language, rotation). */
 internal class RoomViewModel(
-    private val repo: HeatRepository, private val key: String, private val roomId: String,
+    private val repo: HeatRepository, private val controllers: ControllerRepository,
+    private val key: String, private val roomId: String,
 ) : ViewModel() {
+    fun isCold(room: Room) = repo.isCold(room)
+    val thermalIntelligence get() = hasThermalIntelligence(controllers.firmware)
+
     var log by mutableStateOf<List<Point>?>(null)
         private set
     var logError by mutableStateOf<String?>(null)

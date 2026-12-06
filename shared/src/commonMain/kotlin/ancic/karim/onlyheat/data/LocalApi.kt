@@ -66,7 +66,7 @@ class LocalApi(
         selected: DashboardTarget? = null,
         block: suspend HttpClient.(DashboardTarget) -> T,
     ): T {
-        val (target, connection) = resolveDashboard(host, settings, confirmedLanAddress, lastTarget, selected)
+        val [target, connection] = resolveDashboard(host, settings, confirmedLanAddress, lastTarget, selected)
             ?: throw ControllerUnreachable(null)
 
         return connection.httpClient {

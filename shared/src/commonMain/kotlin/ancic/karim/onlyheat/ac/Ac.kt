@@ -11,7 +11,6 @@ import ancic.karim.onlyheat.data.localIpv4s
 import ancic.karim.onlyheat.data.nowSeconds
 import ancic.karim.onlyheat.data.savedAuthKey
 import ancic.karim.onlyheat.data.warmSetting
-import ancic.karim.onlyheat.ui.Heat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -217,6 +216,16 @@ internal fun Settings.linkAc(key: String, roomId: String, ac: LinkedAc?) {
 
 internal fun Settings.clearAcLinks() = keys.filter { it.startsWith(AC_ROOM) }.forEach(::remove)
 
+/** Which pairings Away turned off, so I'm back turns on only those. */
+internal const val AC_AWAY = "away.acPairings"
+
+/** Logout: the pairings, Away's AC list and the brand account all belong to the controller's ACs just unpaired. */
+internal fun Settings.clearAcSession() {
+    clearAcLinks()
+    remove(AC_AWAY)
+    greeSignOut(this)
+}
+
 private val rebindLock = Mutex()
 private val lastRebind = mutableMapOf<String, Long>()
 
@@ -279,7 +288,7 @@ internal fun acCoolCap(warmAbove: Double) = (warmAbove - 1).toInt().coerceIn(AC_
 suspend fun coolRooms(s: Settings, linkIds: List<String>): Boolean {
     val key = savedAuthKey(s) ?: return false
     val cap = acCoolCap(warmSetting(s))
-    val rooms = s.linkedAcs(key).entries.associate { (room, ac) -> ac.id to room }
+    val rooms = s.linkedAcs(key).entries.associate { [room, ac] -> ac.id to room }
     if (linkIds.isEmpty() || !rooms.keys.containsAll(linkIds)) return false
     return withTimeoutOrNull(8.seconds) {
         linkIds.distinct().map { linkId ->

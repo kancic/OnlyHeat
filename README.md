@@ -27,15 +27,19 @@ does differently (Wi-Fi scanning, local network discovery, storage, AES).
 
 ```
 Compose screens  ──▶  ViewModels  ──▶  Repositories  ──▶  HeatApi        TTO cloud (HTTPS)
-(feature/, ui/)       state, logic     (data/, ac/)       LocalApi       controller's own dashboard (LAN, HTML)
+(feature/, ui/)       state, logic     (data/, ac/, tv/)       LocalApi       controller's own dashboard (LAN, HTML)
                                                           Gree           AC over UDP/7000 (AES)
                                                           GreeCloud      Gree+ account (HTTPS + MQTT)
 ```
 
 - **UI → ViewModel → Repository.** Screens render state and forward events. ViewModels hold screen state across
   configuration changes and talk only to repositories (`HeatRepository`, `ControllerRepository`, `AcRepository`),
-  which own the API clients. [Koin](https://insert-koin.io) wires it together ([`Di.kt`](shared/src/commonMain/kotlin/ancic/karim/onlyheat/Di.kt)),
+  which own the API clients and the state saved on the device (session, away, boosts, notices, AC pairings): only they touch `Settings`, and each part clears its own keys on logout. [Koin](https://insert-koin.io) wires it together ([`Di.kt`](shared/src/commonMain/kotlin/ancic/karim/onlyheat/Di.kt)),
   and a test checks that every binding resolves.
+- **Platforms plug in at two points.** What needs a screen (permission prompts, the status bar, the wallpaper
+  colours) is a parameter of `App()`; what a platform does outside any screen (notifications, boost wake-ups, app
+  updates) is a `PlatformHooks` given once to `initKoin()`. Writes that must outlive a screen run in the login
+  session's scope, cancelled at logout.
 - **Two ways to the controller.** The cloud is the default; the local dashboard is found on the Wi-Fi (the saved
   address, the controller's hotspot, or a scan of the subnet) and used for what the cloud can't do (schedule,
   restart, firmware auto-update). Its HTML is scraped, so each firmware version's markup is documented in `docs/`
@@ -69,8 +73,10 @@ Signing needs the `KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` secrets; locally, `onl
 
 - `shared/` – all app code and UI (`commonMain`), with platform bits in `androidMain`, `iosMain`, `desktopMain`
   - `data/` – cloud and local-dashboard API clients, controller discovery
-  - `ac/` – Gree / Sinclair AC protocol
-  - `feature/`, `ui/` – screens and theme
+  - `ac/` – Gree / Sinclair AC protocol and repository
+  - `tv/` – Sony Bravia TV client
+  - `feature/` – screens and their ViewModels, one package per feature (`ac/` and `tv/` hold the AC and TV cards)
+  - `ui/` – shared components and theme
 - `app/` – Android application shell
 - `iosApp/` – iOS host app (XcodeGen `project.yml`)
 - `docs/` – write-ups of the reverse-engineered APIs, one file per firmware / app version:

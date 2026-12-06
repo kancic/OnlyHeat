@@ -91,16 +91,16 @@ internal fun firmwareChange(s: Settings): Pair<String, String>? =
 
 /** The open firmware change, unless a notification was already posted for its version. */
 internal fun unnotifiedFirmwareChange(s: Settings) =
-    firmwareChange(s)?.takeIf { (_, new) -> s.getStringOrNull(FIRMWARE_NOTIFIED) != new }
+    firmwareChange(s)?.takeIf { [_, new] -> s.getStringOrNull(FIRMWARE_NOTIFIED) != new }
 
-fun markFirmwareNotified(s: Settings, version: String) = s.putString(FIRMWARE_NOTIFIED, version)
+internal fun markFirmwareNotified(s: Settings, version: String) = s.putString(FIRMWARE_NOTIFIED, version)
 
 /** Thermal Intelligence (formerly "Smart Heating") needs AccuWeather, which only works since 1.0.9.2.0.
  *  Unknown firmware counts as new: the controller auto-updates. */
 internal fun hasThermalIntelligence(firmware: String?): Boolean {
     val v = firmware?.split('.')?.map { it.toIntOrNull() ?: 0 } ?: return true
     val min = listOf(1, 0, 9, 2, 0)
-    return v.zip(min).firstOrNull { (a, b) -> a != b }?.let { (a, b) -> a > b } ?: (v.size >= min.size)
+    return v.zip(min).firstOrNull { [a, b] -> a != b }?.let { [a, b] -> a > b } ?: (v.size >= min.size)
 }
 
 data class DashboardTarget(val host: String, val name: String? = null, val connectionId: String? = null)
@@ -114,7 +114,7 @@ internal fun DashboardTarget.rememberedValue(): String? {
 
 internal fun savedLanTarget(value: String?): DashboardTarget? {
     val fields = value?.split('|')?.takeIf { it.size == 3 } ?: return null
-    val (id, host, name) = fields
+    val [id, host, name] = fields
     if (!isPrivateIpv4(host) || name.isBlank()) return null
     return DashboardTarget(host, name, id.ifEmpty { null })
 }
@@ -124,6 +124,13 @@ internal fun Settings.savedLanTarget() = savedLanTarget(getStringOrNull(SAVED_LA
 // Firmware 1.0.9.2.0 gives the Wi-Fi name only after login, so it is remembered per controller from the last login.
 internal fun Settings.knownWifiName(device: String?) = device?.let { getStringOrNull("wifiName.$it") }
 internal fun Settings.rememberWifiName(device: String, ssid: String) = putString("wifiName.$device", ssid)
+
+/** Logout: the saved controller and its dashboard PIN belong to the controller just logged out of. Firmware and
+ *  Wi-Fi names stay: they are per controller, and the next login is most likely the same one. */
+internal fun Settings.clearControllerSession() {
+    remove(SAVED_LAN_TARGET)
+    savePin(this, null)
+}
 
 /** Remember the hotspot's identity, keeping a home Wi-Fi address for the same controller if we have one. */
 internal fun Settings.rememberLanTarget(target: DashboardTarget, hotspot: String) {
@@ -259,7 +266,7 @@ internal suspend fun resolveDashboard(
 
 /** Hosts of each private network, once.
  *  ponytail: networks bigger than /24 are only scanned in this device's /24; a controller outside it is not found. */
-internal fun scanHosts(addrs: List<Pair<String, Int>>): List<String> = addrs.flatMap { (ip, prefix) ->
+internal fun scanHosts(addrs: List<Pair<String, Int>>): List<String> = addrs.flatMap { [ip, prefix] ->
     val o = ipv4Octets(ip)?.takeIf { it.isPrivateIpv4() } ?: return@flatMap emptyList()
     val size = 1 shl (32 - prefix.coerceIn(24, 30))
     val first = o[3] / size * size

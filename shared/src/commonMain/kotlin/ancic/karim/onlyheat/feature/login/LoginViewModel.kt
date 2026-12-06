@@ -17,7 +17,6 @@ import ancic.karim.onlyheat.ui.LanControllerPicker
 import ancic.karim.onlyheat.ui.errorText
 import androidx.compose.runtime.*
 import androidx.lifecycle.ViewModel
-import com.russhwolf.settings.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
@@ -28,7 +27,7 @@ import org.jetbrains.compose.resources.getString
  * and are ignored while one is already running.
  */
 internal class LoginViewModel(
-    private val repo: HeatRepository, private val controllers: ControllerRepository, private val settings: Settings,
+    private val repo: HeatRepository, private val controllers: ControllerRepository,
 ) : ViewModel() {
     var pin by mutableStateOf("")
         private set
@@ -55,7 +54,7 @@ internal class LoginViewModel(
     private suspend fun login(submittedPin: String, onKey: (Pairing) -> Unit) {
         attempt { repo.login(submittedPin) }
             .onSuccess {
-                settings.saveLoginDashboard(submittedPin, pendingDashboard)
+                controllers.saveLoginDashboard(submittedPin, pendingDashboard)
                 // The model outlives the login screen: the next login (after logout) starts empty.
                 pin = ""; dashboardPin = ""; controller = null; pendingDashboard = null; error = null
                 onKey(it)

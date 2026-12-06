@@ -1,9 +1,10 @@
 package ancic.karim.onlyheat.feature.rooms
 
 import ancic.karim.onlyheat.ac.AcChange
-import ancic.karim.onlyheat.ac.AcDiscoveryCard
-import ancic.karim.onlyheat.ac.AcFoundCard
-import ancic.karim.onlyheat.ac.AcViewModel
+import ancic.karim.onlyheat.data.AppUpdates
+import ancic.karim.onlyheat.feature.ac.AcDiscoveryCard
+import ancic.karim.onlyheat.feature.ac.AcFoundCard
+import ancic.karim.onlyheat.feature.ac.AcViewModel
 import ancic.karim.onlyheat.ac.LocalAcWifi
 import ancic.karim.onlyheat.ac.AcState
 import ancic.karim.onlyheat.ac.acCoolCap
@@ -33,7 +34,7 @@ import ancic.karim.onlyheat.ui.Section
 import ancic.karim.onlyheat.ui.ThermostatIcon
 import ancic.karim.onlyheat.ui.TuneIcon
 import ancic.karim.onlyheat.ui.TvIcon
-import ancic.karim.onlyheat.tv.TvViewModel
+import ancic.karim.onlyheat.feature.tv.TvViewModel
 import ancic.karim.onlyheat.ui.WarningIcon
 import ancic.karim.onlyheat.ui.hueContent
 import ancic.karim.onlyheat.ui.onCardTonal
@@ -71,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.koinInject
 
 // The Rooms tab's notification area, between the Away card and the rooms: everything that needs attention
 // right now, most severe first. Built from the current state on every composition; only closed keys are stored.
@@ -264,14 +266,14 @@ internal fun roomNotices(
     }
     if (model.alertsOn && !model.notificationsAllowed) list += Notice("notifications", Level.Warning,
         stringResource(Res.string.notice_notifications_off), icon = BellIcon,
-        actions = listOf(NoticeAction(stringResource(Res.string.notice_notifications_allow), onClick = model.openNotificationSettings)))
-    model.writeNotices.forEach { (id, text) ->
+        actions = listOf(NoticeAction(stringResource(Res.string.notice_notifications_allow), onClick = model::openNotificationSettings)))
+    model.writeNotices.forEach { [id, text] ->
         // The room's name as the title, so the list scans by room.
         val name = h?.rooms?.find { it.id == id }?.name
         list += Notice("write-$id", Level.Warning, name?.let { text.removePrefix("$it: ") } ?: text, name, ThermostatIcon)
     }
-    model.operationNotices.forEach { (operation, text) ->
-        val (title, icon, retry) = when (operation) {
+    model.operationNotices.forEach { [operation, text] ->
+        val [title, icon, retry] = when (operation) {
             OperationNotice.AwayFailed -> Triple(stringResource(Res.string.away_failed), LuggageIcon,
                 NoticeAction(stringResource(Res.string.retry), !model.awayBusy) { model.retryAway { acs.setAway(true) } })
             OperationNotice.BackFailed -> Triple(stringResource(Res.string.back_failed), LuggageIcon,
@@ -283,16 +285,17 @@ internal fun roomNotices(
         list += Notice("operation-${operation.name}", if (retry == null) Level.Warning else Level.Error,
             text, title, icon, listOfNotNull(retry))
     }
-    model.update?.let { u ->
+    val updates = koinInject<AppUpdates>()
+    updates.offer?.let { u ->
         // The version in the key: closing hides this release only, the next one shows again.
-        val progress = model.updateProgress
+        val progress = updates.progress
         list += Notice("update-${u.version}", Level.Suggestion,
             if (progress == null) stringResource(Res.string.update_available, u.version)
             else stringResource(Res.string.update_downloading, u.version, (progress * 100).toInt()),
-            icon = DownloadIcon, actions = listOf(NoticeAction(stringResource(Res.string.update_install)) { model.startUpdate(u) }),
+            icon = DownloadIcon, actions = listOf(NoticeAction(stringResource(Res.string.update_install)) { updates.start(u) }),
             closable = progress == null, progress = progress)
     }
-    model.firmwareChange?.let { (old, new) ->
+    model.firmwareChange?.let { [old, new] ->
         list += Notice("firmware", Level.Info, stringResource(Res.string.firmware_changed_desc, old, new),
             stringResource(Res.string.firmware_changed_title), TuneIcon)
     }
@@ -345,7 +348,7 @@ internal fun roomIssuesById(model: HomeViewModel, acs: AcViewModel): Map<String,
 /** One problem as a short pill on its room card; the card opens the room for the rest. */
 @Composable
 internal fun RoomIssuePill(i: RoomIssue) {
-    val (icon, text) = when (i) {
+    val [icon, text] = when (i) {
         is RoomIssue.Window -> AirIcon to stringResource(Res.string.room_issue_window)
         is RoomIssue.NotWarming -> ThermostatIcon to stringResource(Res.string.room_issue_not_warming)
         is RoomIssue.TooHot -> FlameIcon to stringResource(Res.string.room_issue_too_hot)

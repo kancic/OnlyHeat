@@ -1,4 +1,4 @@
-package ancic.karim.onlyheat.feature.rooms
+package ancic.karim.onlyheat.data
 
 import ancic.karim.onlyheat.data.HeatApi
 import ancic.karim.onlyheat.data.HistoryDb

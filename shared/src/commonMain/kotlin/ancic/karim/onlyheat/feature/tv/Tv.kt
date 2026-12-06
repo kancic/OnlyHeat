@@ -1,11 +1,11 @@
-package ancic.karim.onlyheat.tv
+package ancic.karim.onlyheat.feature.tv
 
 import ancic.karim.onlyheat.data.Log
-import ancic.karim.onlyheat.data.SonyTv
-import ancic.karim.onlyheat.data.SonyTvRepository
-import ancic.karim.onlyheat.data.TvChannel
-import ancic.karim.onlyheat.data.TvUnreachable
-import ancic.karim.onlyheat.data.WrongTvPin
+import ancic.karim.onlyheat.tv.SonyTv
+import ancic.karim.onlyheat.tv.SonyTvRepository
+import ancic.karim.onlyheat.tv.TvChannel
+import ancic.karim.onlyheat.tv.TvUnreachable
+import ancic.karim.onlyheat.tv.WrongTvPin
 import ancic.karim.onlyheat.data.attempt
 import ancic.karim.onlyheat.res.*
 import ancic.karim.onlyheat.ui.PinField

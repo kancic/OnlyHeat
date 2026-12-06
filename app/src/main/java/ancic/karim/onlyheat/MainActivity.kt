@@ -2,10 +2,8 @@ package ancic.karim.onlyheat
 
 import ancic.karim.onlyheat.ac.AcWifiAccess
 import ancic.karim.onlyheat.ac.canScanWifi
-import ancic.karim.onlyheat.data.alertsEnabled
-import ancic.karim.onlyheat.data.savedAuthKey
+import ancic.karim.onlyheat.data.HeatRepository
 import android.Manifest
-import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -13,8 +11,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
-import android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS
-import android.provider.Settings.EXTRA_APP_PACKAGE
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -22,7 +18,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.core.view.WindowCompat
-import com.russhwolf.settings.Settings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.GlobalScope
@@ -61,35 +56,22 @@ class MainActivity : ComponentActivity() {
     private fun hasLocalNetwork() = Build.VERSION.SDK_INT < 37 ||
         checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED
 
-    private fun notificationsAllowed(): Boolean {
-        val manager = getSystemService(NotificationManager::class.java)
-        return manager.areNotificationsEnabled() &&
-            manager.getNotificationChannel(ALERTS_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         // ponytail: leftover of the old one-time prompt; drop this line once everyone has updated.
         getSharedPreferences(MainActivity::class.java.simpleName, MODE_PRIVATE).edit().remove("askedNotifications").apply()
         scheduleHistorySync()
-        scheduleAlerts(alertsEnabled(get<Settings>()))
+        scheduleAlerts(get<HeatRepository>().alertsEnabled)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) requestScheduleTip(intent)
         setContent {
             App(
                 ::requestLocalNetwork,
-                notify = { notifyHeat(it) },
-                wakeAt = { wakeAt(it) },
                 backgroundAlerts = { on ->
                     scheduleAlerts(on)
                     if (on && Build.VERSION.SDK_INT >= 33 &&
                         checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                     ) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                },
-                // Denied, revoked or no longer asked: the Rooms tab shows a notice that leads here.
-                notificationsAllowed = ::notificationsAllowed,
-                openNotificationSettings = {
-                    startActivity(Intent(ACTION_APP_NOTIFICATION_SETTINGS).putExtra(EXTRA_APP_PACKAGE, packageName))
                 },
                 dynamicScheme = { dark ->
                     if (Build.VERSION.SDK_INT < 31) null
@@ -103,9 +85,6 @@ class MainActivity : ComponentActivity() {
                 scheduleTipRequests = scheduleTips,
                 hasLocalNetwork = ::hasLocalNetwork,
                 acWifi = acWifi,
-                appVersion = updatableVersion(),
-                // The app context: the download outlives a rotation (it runs in HomeViewModel's scope).
-                installUpdate = { u, onProgress -> applicationContext.installUpdate(u, onProgress) },
             )
         }
     }
@@ -143,7 +122,7 @@ class MainActivity : ComponentActivity() {
     private fun requestScheduleTip(intent: Intent) {
         if (intent.getBooleanExtra(SCHEDULE_TIP_EXTRA, false) &&
             intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0 &&
-            savedAuthKey(get<Settings>()) != null
+            get<HeatRepository>().savedKey != null
         ) scheduleTipRequests.trySend(Unit)
     }
 

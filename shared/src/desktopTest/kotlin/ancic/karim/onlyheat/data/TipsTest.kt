@@ -1,4 +1,4 @@
-package ancic.karim.onlyheat.ui
+package ancic.karim.onlyheat.data
 
 import com.russhwolf.settings.PreferencesSettings
 import java.util.UUID

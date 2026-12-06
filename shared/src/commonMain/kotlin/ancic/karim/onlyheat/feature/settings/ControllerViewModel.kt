@@ -8,8 +8,6 @@ import ancic.karim.onlyheat.data.Log
 import ancic.karim.onlyheat.data.ServerUnreachable
 import ancic.karim.onlyheat.data.WrongDashboardPin
 import ancic.karim.onlyheat.data.attempt
-import ancic.karim.onlyheat.data.rememberLanTarget
-import ancic.karim.onlyheat.data.savedLanTarget
 import ancic.karim.onlyheat.res.Res
 import ancic.karim.onlyheat.res.local_permission_denied
 import ancic.karim.onlyheat.res.restart_done
@@ -18,7 +16,6 @@ import ancic.karim.onlyheat.ui.LanControllerPicker
 import ancic.karim.onlyheat.ui.errorText
 import androidx.compose.runtime.*
 import androidx.lifecycle.ViewModel
-import com.russhwolf.settings.Settings
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
@@ -44,12 +41,16 @@ internal class LocalUi(
  * so leaving the tab cancels them.
  */
 internal class ControllerViewModel(
-    private val controllers: ControllerRepository, private val settings: Settings,
-    private val repo: HeatRepository, private val key: String,
+    private val controllers: ControllerRepository, private val repo: HeatRepository, private val key: String,
 ) : ViewModel() {
     var host = HOTSPOT // set by the tab: it changes once the cloud reports the controller's address
+    val firmware get() = controllers.firmware
+    var alertsEnabled by repo::alertsEnabled
+    var coldLimit by repo::coldLimit
+    var warmAbove by repo::warmAbove
+    fun resetTips() = repo.resetTips()
     val pin get() = controllers.pin
-    var savedController by mutableStateOf(settings.savedLanTarget()?.name)
+    var savedController by mutableStateOf(controllers.savedController?.name)
         private set
     var pinPrompt by mutableStateOf<PinPrompt?>(null)
     private var choosing by mutableStateOf(false)
@@ -64,9 +65,7 @@ internal class ControllerViewModel(
     var checking by mutableStateOf(false)
         private set
 
-    // Cached per controller: another controller's value would be wrong.
-    private val autoUpdateKey get() = "controllerAutoUpdate.$savedController"
-    var autoUpdate by mutableStateOf(cachedAutoUpdate())
+    var autoUpdate by mutableStateOf(controllers.cachedAutoUpdate(savedController))
         private set
     var autoUpdateBusy by mutableStateOf(false)
         private set
@@ -75,23 +74,21 @@ internal class ControllerViewModel(
     /** null when the cloud can reach the controller right now. */
     private suspend fun cloudStatus() = attempt { repo.home(key) }.exceptionOrNull()
 
-    private fun cachedAutoUpdate() = if (settings.hasKey(autoUpdateKey)) settings.getBoolean(autoUpdateKey, true) else null
-
     /**
      * Re-reads the saved controller: other screens (Schedule's picker) and dashboard calls that fall back to another
      * controller change it too. The tab calls this when it opens; the actions here after each call.
      */
     fun syncController() {
-        val name = settings.savedLanTarget()?.name
+        val name = controllers.savedController?.name
         if (name == savedController) return
         savedController = name
-        autoUpdate = cachedAutoUpdate()
+        autoUpdate = controllers.cachedAutoUpdate(name)
         autoUpdateTouched = false
     }
 
     /** Saves the PIN typed into [prompt], and the controller it was asked for. */
     fun enterPin(prompt: PinPrompt, value: String) {
-        prompt.target?.let { settings.rememberLanTarget(it, host) }
+        prompt.target?.let { controllers.rememberController(it, host) }
         syncController()
         controllers.setPin(value)
         pinPrompt = null
@@ -187,7 +184,7 @@ internal class ControllerViewModel(
         attempt { controllers.autoUpdate(host) }.onSuccess { value ->
             if (autoUpdateTouched || asked != savedController) return@onSuccess
             autoUpdate = value
-            if (value == null) settings.remove(autoUpdateKey) else settings.putBoolean(autoUpdateKey, value)
+            controllers.cacheAutoUpdate(savedController, value)
         }.onFailure {
             // Unreachable: keep the last known value quietly.
             if (it is WrongDashboardPin) show(errorText(it))
@@ -207,7 +204,7 @@ internal class ControllerViewModel(
             }
             attempt { controllers.setAutoUpdate(host, wanted) { ui.picker.ask() } }
                 // The picker may have switched controllers: the value belongs to the one it reached.
-                .onSuccess { syncController(); autoUpdate = wanted; settings.putBoolean(autoUpdateKey, wanted) }
+                .onSuccess { syncController(); autoUpdate = wanted; controllers.cacheAutoUpdate(savedController, wanted) }
                 .onFailure {
                     autoUpdate = !wanted
                     syncController()

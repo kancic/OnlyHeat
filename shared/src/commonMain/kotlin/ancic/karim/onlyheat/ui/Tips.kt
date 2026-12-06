@@ -1,7 +1,8 @@
 package ancic.karim.onlyheat.ui
 
-import ancic.karim.onlyheat.ac.DeviceRow
-import ancic.karim.onlyheat.ac.floorIcon
+import ancic.karim.onlyheat.feature.ac.DeviceRow
+import ancic.karim.onlyheat.feature.ac.floorIcon
+import ancic.karim.onlyheat.data.HeatRepository
 import ancic.karim.onlyheat.res.*
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -28,13 +29,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.russhwolf.settings.Settings
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
-
-private const val TIP = "tip."
 
 /**
  * One page of a tip: a short [title] and [text] under a [scene], a small live picture people can play with.
@@ -42,23 +40,20 @@ private const val TIP = "tip."
  */
 private class TipPage(val id: String, val title: StringResource, val text: StringResource, val scene: @Composable () -> Unit)
 
-/** The [ids] not shown yet, in order. */
-internal fun unseenTips(s: Settings, ids: List<String>) = ids.filterNot { s.getBoolean(TIP + it, false) }
-
 /**
  * Explains a screen the first time it opens, showing only the [all] pages not seen yet: a page added
  * later shows by itself on a screen people already know. Closing it in any way marks the shown pages as seen.
  */
 @Composable
 private fun FirstTimeTip(vararg all: TipPage) {
-    val settings = koinInject<Settings>()
+    val repo = koinInject<HeatRepository>()
     // Keyed on the pages: one that joins later (the AC page once an AC is linked) shows without a restart.
-    var unseen by remember(all.size) { mutableStateOf(unseenTips(settings, all.map { it.id })) }
+    var unseen by remember(all.size) { mutableStateOf(repo.unseenTips(all.map { it.id })) }
     val pages = all.filter { it.id in unseen }
     var page by rememberSaveable { mutableStateOf(0) }
     if (pages.isEmpty()) return
     fun done() {
-        pages.forEach { settings.putBoolean(TIP + it.id, true) }
+        repo.markTipsSeen(pages.map { it.id })
         page = 0
         unseen = emptyList()
     }
@@ -102,9 +97,6 @@ private fun FirstTimeTip(vararg all: TipPage) {
         }
     }
 }
-
-/** Shows the tour again the next time the Rooms tab opens. */
-internal fun resetTips(s: Settings) = s.keys.filter { it.startsWith(TIP) }.forEach(s::remove)
 
 /** The picture area of a page: a card-coloured box with the app's own effects drawn by [effects]. */
 @Composable

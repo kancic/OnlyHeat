@@ -28,13 +28,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.russhwolf.settings.Settings
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalTime
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
-import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
 private val DAYS = listOf(
@@ -48,7 +46,6 @@ private val DAYS = listOf(
 fun ScheduleScreen(
     host: String, requestLocalNetwork: suspend () -> Boolean, onSaved: () -> Unit, onBack: () -> Unit,
 ) {
-    val settings = koinInject<Settings>()
     val controllerPicker = rememberLanControllerPicker()
     val m = koinViewModel<ScheduleViewModel>()
     m.host = host
@@ -165,7 +162,7 @@ private fun EntryCard(
             }
             Choice(
                 stringResource(DAYS.find { it.first == e.day }?.second ?: Res.string.day_every),
-                DAYS.map { (v, label) -> v to stringResource(label) }, { onChange(e.copy(day = it)) },
+                DAYS.map { [v, label] -> v to stringResource(label) }, { onChange(e.copy(day = it)) },
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TimeButton(Res.string.time_from, e.start) { onChange(e.copy(start = it)) }
@@ -185,7 +182,7 @@ private fun Choice(
     Box(modifier) {
         OutlinedButton({ open = true }, shapes = ButtonDefaults.shapes()) { Text("$current  ▾") }
         DropdownMenu(open, { open = false }) {
-            options.forEach { (value, label) ->
+            options.forEach { [value, label] ->
                 DropdownMenuItem(text = { Text(label) }, onClick = { onPick(value); open = false })
             }
         }
@@ -199,7 +196,7 @@ private fun TimeButton(label: StringResource, time: String, onPick: (String) -> 
         Text("${stringResource(label)} $time")
     }
     if (open) {
-        val (h, m) = time.split(":").map { it.toIntOrNull() ?: 0 }.let { it.getOrElse(0) { 6 } to it.getOrElse(1) { 0 } }
+        val [h, m] = time.split(":").map { it.toIntOrNull() ?: 0 }.let { it.getOrElse(0) { 6 } to it.getOrElse(1) { 0 } }
         val picker = rememberTimePickerState(h, m, is24Hour = true)
         AlertDialog(
             onDismissRequest = { open = false },

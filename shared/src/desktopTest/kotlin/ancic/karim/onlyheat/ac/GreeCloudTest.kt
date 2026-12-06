@@ -49,7 +49,7 @@ class GreeCloudTest {
     @Test
     fun bindDevSignsEachDeviceAfterTheAccount() {
         val dev = json.decodeFromString<GreeReply>("""{"t":"dev","mac":"f4911ed454bb","mid":"10001","vender":"1","brand":"gree","ver":"V1.2.1"}""")
-        val (entry, extra) = bindDevEntry(JsonPrimitive(7), "f4911ed454bb", "k3y", dev, "home")
+        val [entry, extra] = bindDevEntry(JsonPrimitive(7), "f4911ed454bb", "k3y", dev, "home")
         val body = accountBody(r, {
             mapOf("token" to JsonPrimitive("tok"), "uid" to JsonPrimitive(42), "devs" to json.encodeToJsonElement(listOf(entry)))
         }, listOf("token", "uid"), extra)
@@ -82,7 +82,7 @@ class GreeCloudTest {
             mqttConnect("c", "1", "p"),
         )
         val body = mqttString("response/ab/x") + byteArrayOf(0, 7) + "{}".encodeToByteArray()
-        val (topic, payload) = mqttPublished(0x32, body) // QoS 1: a packet id before the payload
+        val [topic, payload] = mqttPublished(0x32, body) // QoS 1: a packet id before the payload
         assertEquals("response/ab/x", topic)
         assertEquals("{}", payload.decodeToString())
         assertEquals("{}", mqttPublished(0x30, mqttString("t") + "{}".encodeToByteArray()).second.decodeToString())

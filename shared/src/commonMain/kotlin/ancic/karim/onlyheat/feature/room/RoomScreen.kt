@@ -1,18 +1,15 @@
 package ancic.karim.onlyheat.feature.room
 
 import ancic.karim.onlyheat.ac.AcView
-import ancic.karim.onlyheat.ac.acIcon
-import ancic.karim.onlyheat.ac.acValue
-import ancic.karim.onlyheat.ac.floorIcon
+import ancic.karim.onlyheat.feature.ac.acIcon
+import ancic.karim.onlyheat.feature.ac.acValue
+import ancic.karim.onlyheat.feature.ac.floorIcon
 import ancic.karim.onlyheat.data.Boost
-import ancic.karim.onlyheat.data.FIRMWARE
 import ancic.karim.onlyheat.data.Room
 import ancic.karim.onlyheat.data.Smart
 import ancic.karim.onlyheat.data.attempt
 import ancic.karim.onlyheat.data.deg
 import ancic.karim.onlyheat.data.fmt1
-import ancic.karim.onlyheat.data.hasThermalIntelligence
-import ancic.karim.onlyheat.data.isCold
 import ancic.karim.onlyheat.feature.history.Legend
 import ancic.karim.onlyheat.feature.history.StatsLine
 import ancic.karim.onlyheat.feature.history.TempChart
@@ -52,12 +49,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import com.russhwolf.settings.Settings
 import kotlin.math.floor
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
-import org.koin.compose.koinInject
 
 /** Room detail: 24 h chart from /getRoomLog, boost and the smart-heating switch. */
 @Composable
@@ -69,8 +64,6 @@ internal fun RoomScreen(
     acWarning: @Composable (AcView) -> Unit = {}, // heating and AC working against each other, under the hero
     onBack: () -> Unit,
 ) {
-    val settings = koinInject<Settings>()
-
     // The log has 5-minute points, so reload at that pace while the screen is visible.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(m) {
@@ -89,10 +82,10 @@ internal fun RoomScreen(
             val activity = RoomActivity(room, ac)
             val heating = activity.floor
             val on = room.target != null
-            val cold = isCold(room, settings)
+            val cold = m.isCold(room)
             val asleep = !activity.awake && !cold
             val spec = MaterialTheme.motionScheme.defaultEffectsSpec<Color>()
-            val (roomContainer, roomContent) = roomColors(room.id)
+            val [roomContainer, roomContent] = roomColors(room.id)
             val blob by animateColorAsState(if (asleep) NightSky else roomContainer, spec)
             val ink by animateColorAsState(if (asleep) NightInk else roomContent, spec)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -155,7 +148,7 @@ internal fun RoomScreen(
             )
 
             ac?.let { acCard(it) }
-            val supported = remember { hasThermalIntelligence(settings.getStringOrNull(FIRMWARE)) }
+            val supported = m.thermalIntelligence
             // Old firmware: only show it while it's on, so it can be turned off.
             val showSmart = supported || m.smart?.on == true
             Group { // the room's heating controls in one block, like a Settings section
@@ -193,7 +186,7 @@ private fun BoostCard(boost: Boost?, onBoost: (Int) -> Unit, onStop: () -> Unit)
         below = {
             // Tapping again while boosted restarts the timer from now.
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(30 to Res.string.boost_30, 60 to Res.string.boost_60, 120 to Res.string.boost_120).forEach { (min, label) ->
+                listOf(30 to Res.string.boost_30, 60 to Res.string.boost_60, 120 to Res.string.boost_120).forEach { [min, label] ->
                     FilledTonalButton({ onBoost(min) }, modifier = Modifier.weight(1f), shapes = ButtonDefaults.shapes(), colors = onCardTonal()) { Text(stringResource(label)) }
                 }
             }

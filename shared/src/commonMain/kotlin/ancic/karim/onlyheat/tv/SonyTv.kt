@@ -1,4 +1,6 @@
-package ancic.karim.onlyheat.data
+package ancic.karim.onlyheat.tv
+
+import ancic.karim.onlyheat.data.*
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -102,7 +104,7 @@ class SonyTvRepository(private val settings: Settings) {
         val mac = tv.mac ?: return null
         relocated = true
         val host = find().map { it.host }.filter { it != tv.host }
-            .firstOrNull { client(connectMs = 1_500) { interfaces(it) }.any { (hw, _) -> sameMac(hw, mac) } } ?: return null
+            .firstOrNull { client(connectMs = 1_500) { interfaces(it) }.any { [hw, _] -> sameMac(hw, mac) } } ?: return null
         Log.d("TV moved: ${tv.host} -> $host")
         Log.i("TV moved to a new address")
         settings.getStringOrNull(authKey(tv.host))?.let { settings.putString(authKey(host), it) }
@@ -284,7 +286,7 @@ internal fun broadcastOf(ip: String, prefix: Int): String? {
 // iOS refuses broadcasts without the multicast entitlement: logged, and show() then says the TV didn't answer.
 private suspend fun wakeOnLan(mac: String) = attempt {
     val packet = magicPacket(mac)
-    val targets = localIpv4s().mapNotNull { (ip, prefix) -> broadcastOf(ip, prefix) } + "255.255.255.255"
+    val targets = localIpv4s().mapNotNull { [ip, prefix] -> broadcastOf(ip, prefix) } + "255.255.255.255"
     SelectorManager(Dispatchers.IO).use { selector ->
         aSocket(selector).udp().bind { broadcast = true }.use { socket ->
             repeat(3) { // UDP: a lost packet is only resent

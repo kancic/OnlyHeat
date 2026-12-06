@@ -1,7 +1,7 @@
 package ancic.karim.onlyheat
 
 import ancic.karim.onlyheat.ac.AcRepository
-import ancic.karim.onlyheat.ac.AcViewModel
+import ancic.karim.onlyheat.feature.ac.AcViewModel
 import ancic.karim.onlyheat.data.ControllerRepository
 import ancic.karim.onlyheat.data.HeatRepository
 import ancic.karim.onlyheat.data.Reading
@@ -32,7 +32,7 @@ class DiTest {
                 }
             }
         }
-        val koin = koinApplication { modules(appModule, noDb) }.koin
+        val koin = koinApplication { modules(appModule, noDb, module { single { PlatformHooks() } }) }.koin
         koin.get<HeatRepository>()
         koin.get<Settings>()
         koin.get<ControllerRepository>()
@@ -44,6 +44,7 @@ class DiTest {
         koin.get<ScheduleViewModel>()
         koin.get<ControllerViewModel> { parametersOf("key") }
         koin.get<LoginViewModel>()
+        koin.get<ancic.karim.onlyheat.data.AppUpdates>()
         koin.close()
     }
 }

@@ -38,10 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
-import com.russhwolf.settings.Settings
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
-import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
@@ -51,7 +49,6 @@ internal fun LoginScreen(
     onKey: (Pairing) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val settings = koinInject<Settings>()
     val controllerPicker = rememberLanControllerPicker()
     val m = koinViewModel<LoginViewModel>()
     var way by rememberSaveable { mutableStateOf<LoginWay?>(null) }

@@ -113,7 +113,7 @@ internal fun accountBody(
     fun text(e: JsonElement) = if (e is JsonArray) e.joinToString("_") { it.jsonPrimitive.content } else e.jsonPrimitive.content
     return buildJsonObject {
         put("api", json.encodeToJsonElement(ApiBlock(APP_ID, epochSeconds, t, md5Hex("${APP_ID}_${APP_HASH}_${t}_$epochSeconds"))))
-        f.forEach { (k, v) -> put(k, v) }
+        f.forEach { [k, v] -> put(k, v) }
         put("datVc", md5Hex(APP_HASH + "_" + (signed.map { text(f.getValue(it)) } + extra).joinToString("_")))
     }
 }
@@ -188,7 +188,7 @@ internal suspend fun greeRegister(s: Settings, account: GreeAccount, mac: String
     val auth = mapOf("token" to JsonPrimitive(account.token), "uid" to account.uid)
     val homes = accountPost<HomesReply>(account.region, "/App/GetHomes", listOf("token", "uid")) { auth }.home
     val homeId = homes.firstOrNull()?.id ?: throw GreeCloudError("no home on the account")
-    val (entry, signed) = bindDevEntry(homeId, mac, key, dev, ssid)
+    val [entry, signed] = bindDevEntry(homeId, mac, key, dev, ssid)
     if (currentGreeAccount(s, account) == null) return false
     accountPost<AccountStatus>(account.region, "/App/BindDev", listOf("token", "uid"), signed) { auth + ("devs" to json.encodeToJsonElement(listOf(entry))) }
     return saveGreeRegistration(s, account, mac, key, dev.ver).also { if (it) Log.d("Gree account: added $mac") }
@@ -219,7 +219,7 @@ internal fun GreeAccount.ac(mac: String) = acs.firstOrNull { it.mac.equals(mac, 
 
 /** Modules before protocol 3.2 talk through a per-device gateway; newer ones and unknown versions through MQTT. */
 internal fun usesMqtt(ver: String?): Boolean {
-    val (major, minor) = Regex("""(\d+)\.(\d+)""").find(ver?.substringAfterLast('V') ?: return true)?.destructured ?: return true
+    val [major, minor] = Regex("""(\d+)\.(\d+)""").find(ver?.substringAfterLast('V') ?: return true)?.destructured ?: return true
     return major.toInt() > 3 || (major.toInt() == 3 && minor.toInt() >= 2)
 }
 
@@ -246,11 +246,11 @@ internal suspend fun greeCloudRequest(s: Settings, mac: String, inner: JsonObjec
         mqttExchange(s, account, ac, envelope(cid), isCurrent, ::open)
     }
     val gateway = suspend {
-        gatewayServer(account, ac)?.let { (host, port, tls) -> open(lineExchange(host, port, tls, envelope("app"), isCurrent)) }
+        gatewayServer(account, ac)?.let { [host, port, tls] -> open(lineExchange(host, port, tls, envelope("app"), isCurrent)) }
     }
     // The reference client tries the other way too when the first doesn't answer.
     val ways = if (usesMqtt(ac.ver)) listOf("MQTT" to mqtt, "gateway" to gateway) else listOf("gateway" to gateway, "MQTT" to mqtt)
-    for ((name, way) in ways) {
+    for ([name, way] in ways) {
         currentCoroutineContext().ensureActive()
         if (!isCurrent()) throw AcUnreachable()
         val reply = attempt { way() }.onFailure {
@@ -338,7 +338,7 @@ private suspend fun <T> mqttExchange(
     val response = "response/${ac.module}"
     return withCloudSocket(host, 1984, tls = true) { socket ->
         socket.write(mqttConnect("app_" + Random.nextLong().toULong().toString(16).padStart(16, '0'), account.uid.content, account.token))
-        val (type, ack) = socket.readPacket()
+        val [type, ack] = socket.readPacket()
         if (type != 0x20 || ack.size < 2) throw AcUnreachable()
         if (ack[1].toInt() == 4 || ack[1].toInt() == 5) { // bad user name or password: the token ran out
             Log.i("Gree cloud: token refused, signing out")
@@ -351,13 +351,13 @@ private suspend fun <T> mqttExchange(
         socket.write(mqttPacket(0x32, mqttString("request/${ac.module}") + byteArrayOf(0, 2) + message.encodeToByteArray()))
         val deadline = TimeSource.Monotonic.markNow() + 10.seconds
         while (deadline.hasNotPassedNow()) {
-            val (header, body) = socket.readPacket()
+            val [header, body] = socket.readPacket()
             if (header shr 4 != 3) continue // SUBACK, PUBACK
             if ((header shr 1) and 3 > 0) { // QoS 1: acknowledge it
                 val topicLength = ((body[0].toInt() and 0xFF) shl 8) or (body[1].toInt() and 0xFF)
                 socket.write(byteArrayOf(0x40, 2, body[2 + topicLength], body[3 + topicLength]))
             }
-            val (topic, payload) = mqttPublished(header, body)
+            val [topic, payload] = mqttPublished(header, body)
             if (topic == response || topic.startsWith("$response/")) {
                 accept(payload.decodeToString())?.let { return@withCloudSocket it }
             }

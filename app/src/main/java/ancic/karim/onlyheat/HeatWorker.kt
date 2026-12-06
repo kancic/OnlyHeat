@@ -2,13 +2,9 @@ package ancic.karim.onlyheat
 
 import ancic.karim.onlyheat.data.HeatRepository
 import ancic.karim.onlyheat.data.Log
-import ancic.karim.onlyheat.data.alertsEnabled
 import ancic.karim.onlyheat.data.attempt
-import ancic.karim.onlyheat.data.checkAlerts
-import ancic.karim.onlyheat.data.checkUpdate
 import ancic.karim.onlyheat.data.endExpiredBoosts
-import ancic.karim.onlyheat.data.markFirmwareNotified
-import ancic.karim.onlyheat.data.savedAuthKey
+import ancic.karim.onlyheat.data.AppUpdates
 import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -19,7 +15,6 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.russhwolf.settings.Settings
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
 import org.koin.core.component.inject
@@ -29,34 +24,22 @@ import java.util.concurrent.TimeUnit
 /** Ends due boosts and, when enabled, checks for alerts. Runs periodically and at each boost's end. */
 class HeatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params), KoinComponent {
     private val repo: HeatRepository by inject()
-    private val settings: Settings by inject()
 
     override suspend fun doWork(): Result {
-        val key = savedAuthKey(settings)
-        key?.let {
+        repo.savedKey?.let {
             attempt { repo.syncHistory(it) } // no-op unless 6 h have passed
                 .onFailure { Log.w("history sync failed", it) }
         }
-        if (alertsEnabled(settings)) checkAlerts(repo, settings).forEach {
+        if (repo.alertsEnabled) repo.checkAlerts().forEach {
             val posted = applicationContext.notifyHeat(it.text, alert = true, acLinks = it.acLinks)
-            if (posted) it.firmware?.let { v -> markFirmwareNotified(settings, v) }
+            if (posted) it.firmware?.let(repo::markFirmwareNotified)
         }
-        val boostsDone = attempt { endExpiredBoosts(repo, savedAuthKey(settings), settings) }
+        val boostsDone = attempt { repo.endExpiredBoosts() }
             .onFailure { Log.w("ending boosts failed", it) }.isSuccess
-        updateQuietly()
+        get<AppUpdates>().installQuietly()
         refreshWidgets(applicationContext)
         return if (boostsDone || runAttemptCount >= 5) Result.success() else Result.retry()
     }
-}
-
-/** Installs a newer GitHub release in the background; each version is tried once, the app's snackbar offers it again. */
-private suspend fun HeatWorker.updateQuietly() {
-    val current = applicationContext.updatableVersion() ?: return
-    val settings: Settings = get()
-    val update = attempt { checkUpdate(current) }.getOrNull() ?: return
-    if (settings.getStringOrNull("updateTried") == update.version) return
-    settings.putString("updateTried", update.version)
-    attempt { applicationContext.installUpdate(update) }.onFailure { Log.w("update failed", it) }
 }
 
 private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()

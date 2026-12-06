@@ -5,8 +5,6 @@ import ancic.karim.onlyheat.data.ControllerUnreachable
 import ancic.karim.onlyheat.data.DashboardTarget
 import ancic.karim.onlyheat.data.attempt
 import ancic.karim.onlyheat.data.knownWifiName
-import ancic.karim.onlyheat.data.rememberLanTarget
-import ancic.karim.onlyheat.data.savedLanTarget
 import ancic.karim.onlyheat.res.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -23,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.russhwolf.settings.Settings
 import org.koin.compose.koinInject
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
@@ -68,12 +65,11 @@ internal fun pinComplete(pin: String) = pin.length == PIN_LENGTH
 /** One picker per screen; its [LanControllerPicker.Dialog] must be shown by that screen. */
 @Composable
 internal fun rememberLanControllerPicker(): LanControllerPicker {
-    val settings = koinInject<Settings>()
     val controllers = koinInject<ControllerRepository>()
-    return remember { LanControllerPicker(settings, controllers) }
+    return remember { LanControllerPicker(controllers) }
 }
 
-internal class LanControllerPicker(private val settings: Settings, private val controllers: ControllerRepository) {
+internal class LanControllerPicker(private val controllers: ControllerRepository) {
     private data class Prompt(
         val answer: CompletableDeferred<DashboardTarget?>,
         val homeNetworkFirst: Boolean,
@@ -107,14 +103,14 @@ internal class LanControllerPicker(private val settings: Settings, private val c
             val chosen = ask(homeNetworkFirst = true, onEditPin = onEditPin) ?: return null
             controllers.find(hotspot, selected = chosen) ?: throw ControllerUnreachable(null)
         }
-        if (save) settings.rememberLanTarget(found, hotspot)
+        if (save) controllers.rememberController(found, hotspot)
         return found
     }
 
     @Composable
     fun Dialog(hotspot: String) {
-        val (answer, homeNetworkFirst, onEditPin) = pending ?: return
-        val savedName = remember(answer) { settings.savedLanTarget()?.name }
+        val [answer, homeNetworkFirst, onEditPin] = pending ?: return
+        val savedName = remember(answer) { controllers.savedController?.name }
         var useHomeNetwork by remember(answer) { mutableStateOf(homeNetworkFirst || savedName != null) }
         var discovered by remember(answer, hotspot) { mutableStateOf(emptyList<DashboardTarget>()) }
         var wifiNames by remember(answer, hotspot) { mutableStateOf(emptyMap<String, String>()) } // by host
@@ -126,7 +122,7 @@ internal class LanControllerPicker(private val settings: Settings, private val c
             searching = true
             canEditPin = false
             controllers.discover { found, wifi ->
-                (wifi ?: settings.knownWifiName(found.name))?.let { wifiNames += found.host to it }
+                (wifi ?: controllers.knownWifiName(found.name))?.let { wifiNames += found.host to it }
                 discovered = (discovered + found).sortedBy { t -> t.name }
             }
             if (onEditPin != null && discovered.none { it.name == savedName }) {

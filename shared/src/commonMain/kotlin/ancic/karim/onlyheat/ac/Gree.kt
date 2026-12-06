@@ -5,6 +5,7 @@ import ancic.karim.onlyheat.data.Loose
 import ancic.karim.onlyheat.data.LooseList
 import ancic.karim.onlyheat.data.json
 import com.russhwolf.settings.Settings
+import org.koin.mp.KoinPlatform
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.BoundDatagramSocket
 import io.ktor.network.sockets.Datagram
@@ -203,7 +204,11 @@ internal object Gree : AcProtocol {
         if (ac.viaCloud) greeCloudRequest(cloudSettings, ac.mac, pack, isCurrent).takeIf(accept) ?: throw AcUnreachable()
         else request(ac.host, ac.mac, ac.secret, pack, accept, isCurrent)
 
-    private val cloudSettings by lazy { Settings() }
+    // The app's one Settings: the Gree+ account is saved there by [AcRepository], and logout clears it there.
+    // ponytail: without Koin (tests) it falls back to the default store; pass AcRepository's Settings through
+    // AcProtocol if a test ever needs the cloud path with its own.
+    private val cloudSettings: Settings get() = KoinPlatform.getKoinOrNull()?.get() ?: defaultSettings
+    private val defaultSettings by lazy { Settings() }
 
     // The cloud path encrypts with the account's own key, so being on the account is enough; [addToCloud] fixes a stale one.
     override fun remote(ac: LinkedAc) = cloudSockets && greeAccount(cloudSettings)?.ac(ac.mac) != null
@@ -221,9 +226,9 @@ internal object Gree : AcProtocol {
         val replies = udpExchange(hosts, PORT, """{"t":"scan"}""", 3.seconds) { r ->
             discoveryReply(r)?.let { dev -> dev.mac?.let { dev to it } }
         }
-        val ap = wifi?.takeIf { it == currentWifi() }?.let { (ssid, bssid) -> hotspot(ssid, bssid) }
-        return replies.map { (host, reply) ->
-            val (dev, mac) = reply
+        val ap = wifi?.takeIf { it == currentWifi() }?.let { [ssid, bssid] -> hotspot(ssid, bssid) }
+        return replies.map { [host, reply] ->
+            val [dev, mac] = reply
             if (logged.add(mac)) Log.d("Gree scan reply from $host: $mac, firmware ${dev.ver}")
             discovered(host, mac, dev.name ?: mac, ap)
         }
@@ -309,8 +314,8 @@ internal object Gree : AcProtocol {
         val options = reply.opt ?: return false
         val values = reply.values ?: reply.p ?: return false
         if (options.size != values.size) return false
-        val actual = options.zip(values).associate { (option, value) -> option to value?.toIntOrNull() }
-        return sent.all { (key, value) -> actual[key] == value }
+        val actual = options.zip(values).associate { [option, value] -> option to value?.toIntOrNull() }
+        return sent.all { [key, value] -> actual[key] == value }
     }
 
     override suspend fun apply(ac: LinkedAc, change: AcChange, isCurrent: () -> Boolean): Boolean {

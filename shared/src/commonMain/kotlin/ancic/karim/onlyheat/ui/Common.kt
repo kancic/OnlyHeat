@@ -4,8 +4,8 @@ import ancic.karim.onlyheat.data.ApiException
 import ancic.karim.onlyheat.data.ControllerUnreachable
 import ancic.karim.onlyheat.data.Log
 import ancic.karim.onlyheat.data.NoApiPin
-import ancic.karim.onlyheat.data.TvNeedsPairing
-import ancic.karim.onlyheat.data.TvUnreachable
+import ancic.karim.onlyheat.tv.TvNeedsPairing
+import ancic.karim.onlyheat.tv.TvUnreachable
 import ancic.karim.onlyheat.data.Room
 import ancic.karim.onlyheat.data.ServerUnreachable
 import ancic.karim.onlyheat.data.WrongDashboardPin
@@ -36,8 +36,6 @@ internal val Heat = Color(0xFFFF5A00)
 internal val NightSky = Color(0xFF353D70)
 internal val NightInk = Color(0xFFE6E8FF)
 const val STEP = 0.5
-const val MIN_T = 5.0
-const val MAX_T = 30.0
 
 /**
  * M3 fade-through: the old content fades out quickly, then the new one fades and scales in. Tweens, not the

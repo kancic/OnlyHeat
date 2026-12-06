@@ -1,5 +1,7 @@
 package ancic.karim.onlyheat.ac
 
+import ancic.karim.onlyheat.data.ControllerRepository
+import ancic.karim.onlyheat.feature.ac.AcViewModel
 import ancic.karim.onlyheat.data.HeatApi
 import ancic.karim.onlyheat.data.HeatRepository
 import ancic.karim.onlyheat.data.Home
@@ -226,7 +228,7 @@ class AcTest {
         try {
             withSettings { s ->
                 s.linkAc("first", "r1", ac)
-                val model = AcViewModel(s, "first", AcRepository(s))
+                val model = AcViewModel("first", AcRepository(s))
                 val state = AcState(false, AcMode.Cool, 24, AcFan.Low)
                 model.refresh(canScan = false) { state }
                 val slowPoll = launch {
@@ -257,7 +259,7 @@ class AcTest {
             ]}""")
             val finishRegistration = CompletableDeferred<Unit>()
             var registrations = 0
-            val model = AcViewModel(s, "first", AcRepository(s)) {
+            val model = AcViewModel("first", AcRepository(s)) {
                 registrations++
                 finishRegistration.await()
                 throw GreeCloudError("BindDev failed")
@@ -309,7 +311,7 @@ class AcTest {
             s.linkAc("first", "r1", ac)
             s.linkAc("first", "r2", other)
             s.linkAc("first", "r3", off)
-            val model = AcViewModel(s, "first", AcRepository(s))
+            val model = AcViewModel("first", AcRepository(s))
             val on = AcState(true, AcMode.Cool, 24, AcFan.Low)
             val live = mutableMapOf(ac.id to on, other.id to on, off.id to on.copy(power = false))
             val writes = mutableListOf<Pair<String, Boolean>>()
@@ -346,13 +348,13 @@ class AcTest {
         try {
             withSettings { s ->
                 s.linkAc("first", "r1", ac)
-                val acs = AcViewModel(s, "first", AcRepository(s))
+                val acs = AcViewModel("first", AcRepository(s))
                 val history = object : ReadingDao {
                     override suspend fun insert(readings: List<Reading>) = error("unexpected history write")
                     override suspend fun averaged(roomId: String, from: Long, bucket: Long) = error("unexpected history read")
                     override suspend fun oldest(roomIds: List<String>) = error("unexpected history read")
                 }
-                val floor = HomeViewModel(HeatRepository(HeatApi(client), history, s), "first", s)
+                val floor = HomeViewModel(HeatRepository(HeatApi(client), history, s), ControllerRepository(s), ancic.karim.onlyheat.PlatformHooks(), "first")
                 floor.home = Home(emptyList(), null, null, null, null)
                 var reading = false
                 var sent = false
@@ -426,7 +428,8 @@ class AcTest {
                     override suspend fun averaged(roomId: String, from: Long, bucket: Long) = error("unexpected history read")
                     override suspend fun oldest(roomIds: List<String>) = error("unexpected history read")
                 }
-                val model = HomeViewModel(HeatRepository(HeatApi(client), history, settings), "first", settings)
+                val repo = HeatRepository(HeatApi(client), history, settings)
+                val model = HomeViewModel(repo, ControllerRepository(settings), ancic.karim.onlyheat.PlatformHooks(), "first")
                 val room = Room("a", "Bedroom", null, 20.0, null, heating = false, smart = false, schedule = false)
                 val first = checkNotNull(model.setTarget(room, 21.0))
                 reading.await()
@@ -437,8 +440,8 @@ class AcTest {
                 assertEquals(22.0, model.home?.rooms?.first()?.target)
                 assertTrue(model.writeNotices.isEmpty())
 
-                saveWriteNotice(settings, "a", "Bedroom warning")
-                saveWriteNotice(settings, "b", "Kitchen warning")
+                repo.saveWriteNotice("a", "Bedroom warning")
+                repo.saveWriteNotice("b", "Kitchen warning")
                 val bulk = model.setAll(22.0)
                 try {
                     while (model.snackbar.currentSnackbarData == null) withContext(Dispatchers.Default) { delay(10) }
@@ -483,7 +486,7 @@ class AcTest {
                     override suspend fun averaged(roomId: String, from: Long, bucket: Long) = error("unexpected history read")
                     override suspend fun oldest(roomIds: List<String>) = error("unexpected history read")
                 }
-                val model = HomeViewModel(HeatRepository(HeatApi(client), history, s), "first", s, clock)
+                val model = HomeViewModel(HeatRepository(HeatApi(client), history, s), ControllerRepository(s), ancic.karim.onlyheat.PlatformHooks(), "first", clock)
                 val room = Room("r1", "Room", 24.0, 27.0, null, heating = true, smart = false, schedule = false)
                 model.refreshOnResume()
                 assertEquals(13.0, model.outside)

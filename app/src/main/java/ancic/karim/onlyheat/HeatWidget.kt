@@ -6,11 +6,8 @@ import ancic.karim.onlyheat.data.Log
 import ancic.karim.onlyheat.data.Room
 import ancic.karim.onlyheat.data.attempt
 import ancic.karim.onlyheat.data.deg
-import ancic.karim.onlyheat.data.noticeSession
-import ancic.karim.onlyheat.data.saveWriteNotice
-import ancic.karim.onlyheat.data.savedAuthKey
-import ancic.karim.onlyheat.ui.MAX_T
-import ancic.karim.onlyheat.ui.MIN_T
+import ancic.karim.onlyheat.data.MAX_T
+import ancic.karim.onlyheat.data.MIN_T
 import ancic.karim.onlyheat.ui.STEP
 import ancic.karim.onlyheat.ui.keptMessage
 import android.content.Context
@@ -112,7 +109,7 @@ class HeatWidget : GlanceAppWidget() {
 private class WidgetState(val key: String?, val home: Home?)
 
 private suspend fun fetch(): WidgetState {
-    val key = savedAuthKey(KoinPlatform.getKoin().get()) ?: return WidgetState(null, null)
+    val key = repo.savedKey ?: return WidgetState(null, null)
     val home = attempt { repo.home(key) }
         .onFailure { Log.w("widget refresh failed", it) }
         .getOrNull()
@@ -208,7 +205,7 @@ private fun roomColors(id: String): Pair<ColorProvider, ColorProvider> {
 @Composable
 private fun RoomCard(room: Room, target: Double?, modifier: GlanceModifier) {
     val on = target != null
-    val (bg, fg) = if (on) roomColors(room.id) else GlanceTheme.colors.surfaceVariant to GlanceTheme.colors.onSurfaceVariant
+    val [bg, fg] = if (on) roomColors(room.id) else GlanceTheme.colors.surfaceVariant to GlanceTheme.colors.onSurfaceVariant
     Column(
         modifier.cornerRadius(16.dp).background(bg).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -281,9 +278,8 @@ class StepTarget : ActionCallback {
         withContext(Dispatchers.Main.immediate) {
             val roomId = parameters[RoomId] ?: return@withContext
             val target = parameters[Target] ?: return@withContext
-            val settings = KoinPlatform.getKoin().get<com.russhwolf.settings.Settings>()
-            val key = savedAuthKey(settings) ?: return@withContext
-            val session = noticeSession(settings)
+            val key = repo.savedKey ?: return@withContext
+            val session = repo.noticeSession
             val pending = pendingKey(roomId)
             val pendingAt = pendingAtKey(roomId)
             var revision = 0L
@@ -294,16 +290,16 @@ class StepTarget : ActionCallback {
             }
             suspend fun stillOurs() =
                 getAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId)[pendingAt] == revision &&
-                    savedAuthKey(settings) == key && noticeSession(settings) == session
+                    repo.isCurrent(key, session)
 
             HeatWidget().update(context, glanceId)
             delay(700) // wait for the user to stop tapping; a newer tap takes over
             if (!stillOurs()) return@withContext
-            saveWriteNotice(settings, roomId, null)
+            repo.saveWriteNotice(roomId, null)
             // Also a notice in the app, which waits there when notifications aren't allowed.
             suspend fun report(text: String) {
                 if (!stillOurs()) return
-                saveWriteNotice(settings, roomId, text)
+                repo.saveWriteNotice(roomId, text)
                 context.notifyHeat(text)
             }
             try {

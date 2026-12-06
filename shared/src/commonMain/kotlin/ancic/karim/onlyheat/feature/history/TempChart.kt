@@ -55,7 +55,7 @@ internal fun chartStats(points: List<Point>): ChartStats {
     val h = points.filter { it.time > 0 }
     fun below(p: Point) = p.current != null && p.target != null && p.current < p.target - BelowTolerance
     val gap = maxStep(h)
-    val belowSeconds = h.zipWithNext().sumOf { (a, b) -> if (below(a) && b.time - a.time <= gap) b.time - a.time else 0L }
+    val belowSeconds = h.zipWithNext().sumOf { [a, b] -> if (below(a) && b.time - a.time <= gap) b.time - a.time else 0L }
     // Latest raise of the target by at least half a degree (or switching on) that left the room below target.
     val raise = (1 until h.size).lastOrNull { i ->
         val t = h[i].target ?: return@lastOrNull false
@@ -180,7 +180,7 @@ fun TempChart(
     val times = remember(pts, ahead, outside, outAhead) { (pts + ahead + outside + outAhead).map { it.time } }
     val t0 = times.min()
     val t1 = times.max().coerceAtLeast(t0 + 1)
-    val pairs = remember(pts) { val gap = maxStep(pts); pts.zipWithNext().filter { (a, b) -> b.time - a.time <= gap } }
+    val pairs = remember(pts) { val gap = maxStep(pts); pts.zipWithNext().filter { [a, b] -> b.time - a.time <= gap } }
     val surface = MaterialTheme.colorScheme.inverseSurface
     val onSurface = MaterialTheme.colorScheme.inverseOnSurface
     var touchX by remember { mutableStateOf<Float?>(null) }
@@ -251,7 +251,7 @@ fun TempChart(
 
         // Shade where the room sat below target. ponytail: segment-wise quads, crossings are approximated (fine at 5-min points).
         val below = Path()
-        pairs.forEach { (a, b) ->
+        pairs.forEach { [a, b] ->
             val ca = a.current ?: return@forEach; val cb = b.current ?: return@forEach
             val ta = a.target ?: return@forEach; val tb = b.target ?: return@forEach
             if (ca >= ta - BelowTolerance && cb >= tb - BelowTolerance) return@forEach
@@ -267,7 +267,7 @@ fun TempChart(
         if (outRange != null) {
             val step = maxStep(outside)
             val thin = 1.5.dp.toPx()
-            series(outside.zipWithNext().filter { (a, b) -> b.time - a.time <= step }, { it.current }, Outside, ::x, ::y, width = thin)
+            series(outside.zipWithNext().filter { [a, b] -> b.time - a.time <= step }, { it.current }, Outside, ::x, ::y, width = thin)
             series(outAhead.zipWithNext(), { it.current }, Outside, ::x, ::y, Dashes, thin)
             (outAhead.singleOrNull() ?: outside.singleOrNull()?.takeIf { outAhead.isEmpty() })?.let { p ->
                 p.current?.let { drawCircle(Outside, thin, Offset(x(p.time), y(it))) }
@@ -303,7 +303,7 @@ private fun DrawScope.series(
     pairs: List<Pair<Point, Point>>, value: (Point) -> Double?, color: Color,
     x: (Long) -> Float, y: (Double) -> Float, effect: PathEffect? = null, width: Float = 2.dp.toPx(),
 ) {
-    pairs.forEach { (a, b) ->
+    pairs.forEach { [a, b] ->
         val va = value(a) ?: return@forEach
         val vb = value(b) ?: return@forEach
         drawLine(

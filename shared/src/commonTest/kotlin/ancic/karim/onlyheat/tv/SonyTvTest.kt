@@ -1,4 +1,6 @@
-package ancic.karim.onlyheat.data
+package ancic.karim.onlyheat.tv
+
+import ancic.karim.onlyheat.data.*
 
 import kotlin.test.Test
 import kotlin.test.assertEquals

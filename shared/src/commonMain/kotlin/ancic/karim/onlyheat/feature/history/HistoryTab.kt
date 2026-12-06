@@ -123,8 +123,8 @@ internal fun HistoryTab(
             else if (unknown) item(span = span) {
                 Box(Modifier.fillMaxWidth().padding(top = 48.dp), Alignment.Center) { LoadingIndicator(Modifier.size(64.dp)) }
             }
-            else itemsIndexed(rows, key = { _, it -> it.first.id }) { i, (room, points) ->
-                val (container, ink) = roomColors(room.id)
+            else itemsIndexed(rows, key = { _, it -> it.first.id }) { i, [room, points] ->
+                val [container, ink] = roomColors(room.id)
                 PressCard(
                     { onRoom(room.id) }, Modifier.springIn(i).fillMaxWidth().shared("room-${room.id}"),
                     colors = CardDefaults.cardColors(containerColor = container, contentColor = ink),

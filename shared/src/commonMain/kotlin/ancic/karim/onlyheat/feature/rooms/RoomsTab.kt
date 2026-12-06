@@ -1,21 +1,21 @@
 package ancic.karim.onlyheat.feature.rooms
 
 import ancic.karim.onlyheat.ac.AcChange
-import ancic.karim.onlyheat.ac.AcCloudAccount
-import ancic.karim.onlyheat.ac.AcViewModel
-import ancic.karim.onlyheat.ac.AcRow
-import ancic.karim.onlyheat.ac.AcSheet
+import ancic.karim.onlyheat.feature.ac.AcCloudAccount
+import ancic.karim.onlyheat.feature.ac.AcViewModel
+import ancic.karim.onlyheat.feature.ac.AcRow
+import ancic.karim.onlyheat.feature.ac.AcSheet
 import ancic.karim.onlyheat.ac.AcState
 import ancic.karim.onlyheat.ac.AcView
-import ancic.karim.onlyheat.ac.DeviceRow
-import ancic.karim.onlyheat.ac.acSummary
+import ancic.karim.onlyheat.feature.ac.DeviceRow
+import ancic.karim.onlyheat.feature.ac.acSummary
 import ancic.karim.onlyheat.ac.fighting
-import ancic.karim.onlyheat.ac.floorIcon
+import ancic.karim.onlyheat.feature.ac.floorIcon
 import ancic.karim.onlyheat.data.Home
 import ancic.karim.onlyheat.data.Room
 import ancic.karim.onlyheat.data.deg
 import ancic.karim.onlyheat.data.fmt1
-import ancic.karim.onlyheat.data.isCold
+import ancic.karim.onlyheat.data.HeatRepository
 import ancic.karim.onlyheat.res.*
 import ancic.karim.onlyheat.ui.Badge
 import ancic.karim.onlyheat.ui.Group
@@ -28,7 +28,7 @@ import ancic.karim.onlyheat.ui.PressCard
 import ancic.karim.onlyheat.ui.RollingTemp
 import ancic.karim.onlyheat.ui.RoomActivity
 import ancic.karim.onlyheat.ui.VideocamIcon
-import ancic.karim.onlyheat.tv.TvViewModel
+import ancic.karim.onlyheat.feature.tv.TvViewModel
 import kotlinx.coroutines.launch
 import ancic.karim.onlyheat.ui.Section
 import ancic.karim.onlyheat.ui.SectionHeading
@@ -349,14 +349,12 @@ private fun RoomCard(
     val active = activity.floor
     val acOn = activity.acOn
     val scheme = MaterialTheme.colorScheme
-    val cold = isCold(
-        room,
-        koinInject()) // read each recomposition, so a changed limit shows up
+    val cold = koinInject<HeatRepository>().isCold(room) // reads the limit's revision, so a changed limit shows up
     val awake = activity.awake
     val asleep = !awake && !cold
     val spec = MaterialTheme.motionScheme.defaultEffectsSpec<Color>()
     // Off and asleep: a night-sky card in any theme, like the fire's fixed orange. Heating shows as fire on top.
-    val (roomContainer, roomContent) = roomColors(room.id)
+    val [roomContainer, roomContent] = roomColors(room.id)
     val container by animateColorAsState(
         if (asleep) NightSky else if (awake) roomContainer else scheme.surfaceContainerLow,
         spec

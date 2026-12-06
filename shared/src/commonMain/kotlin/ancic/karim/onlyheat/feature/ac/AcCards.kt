@@ -1,4 +1,6 @@
-package ancic.karim.onlyheat.ac
+package ancic.karim.onlyheat.feature.ac
+
+import ancic.karim.onlyheat.ac.*
 
 import ancic.karim.onlyheat.data.Room
 import ancic.karim.onlyheat.data.deg
@@ -132,7 +134,7 @@ internal fun acValue(state: AcState?, loaded: Boolean): String = when {
  *  mode and fan ([onMore]). */
 @Composable
 internal fun AcRow(ac: AcView, conflict: Boolean, onChange: (AcChange) -> Unit, onMore: () -> Unit) {
-    val (state, loaded) = ac
+    val [state, loaded] = ac
     DeviceRow(
         if (conflict) WarningIcon else acIcon(state), stringResource(Res.string.ac_short), state?.power,
         { onChange(AcChange(power = it)) }, onMore,
@@ -330,7 +332,7 @@ private fun <T> Segmented(options: List<Pair<T, String>>, selected: T, enabled: 
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
     ) {
-        options.forEachIndexed { i, (value, label) ->
+        options.forEachIndexed { i, [value, label] ->
             customItem(
                 buttonGroupContent = {
                     ToggleButton(

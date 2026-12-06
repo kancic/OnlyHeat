@@ -1,5 +1,7 @@
 package ancic.karim.onlyheat.ui
 
+import ancic.karim.onlyheat.data.MAX_T
+import ancic.karim.onlyheat.data.MIN_T
 import ancic.karim.onlyheat.data.deg
 import ancic.karim.onlyheat.res.Res
 import ancic.karim.onlyheat.res.schedule_locked

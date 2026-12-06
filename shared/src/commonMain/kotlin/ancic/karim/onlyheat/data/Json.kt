@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlin.time.Clock
 
 /** Every API here: replies carry more than we read; nulls aren't sent, defaults (like "t") are. */
 internal val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true; encodeDefaults = true }
@@ -58,3 +59,10 @@ internal object LooseListSerializer : KSerializer<List<String?>?> {
         ((decoder as JsonDecoder).decodeJsonElement() as? JsonArray)?.map { it.looseText() }
     override fun serialize(encoder: Encoder, value: List<String?>?) = if (value == null) encoder.encodeNull() else list.serialize(encoder, value)
 }
+
+internal fun nowSeconds() = Clock.System.now().epochSeconds
+
+// Settings only hold strings: maps as "k=v,k=v", sets as "a,b".
+internal fun <V> encodeMap(m: Map<String, V>, enc: (V) -> String) = m.entries.joinToString(",") { "${it.key}=${enc(it.value)}" }
+internal fun decodeMap(v: String) = v.split(',').filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }
+internal fun decodeSet(v: String) = v.split(',').filter { it.isNotEmpty() }.toSet()

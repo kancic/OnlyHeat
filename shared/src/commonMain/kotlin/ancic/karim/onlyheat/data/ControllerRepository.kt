@@ -21,6 +21,35 @@ class ControllerRepository(private val settings: Settings) {
         pinRevision++
     }
 
+    /** The controller whose dashboard is used, as last reached or picked; null until one is. */
+    internal val savedController: DashboardTarget? get() = settings.savedLanTarget()
+
+    /** See [Settings.rememberLanTarget]. */
+    internal fun rememberController(target: DashboardTarget, hotspot: String) = settings.rememberLanTarget(target, hotspot)
+
+    /** The Wi-Fi [device] was on at its last login, where its dashboard doesn't say. */
+    internal fun knownWifiName(device: String?) = settings.knownWifiName(device)
+
+    /** After cloud login: keeps the controller and dashboard PIN only if they gave the API PIN that was used. */
+    internal fun saveLoginDashboard(submittedApiPin: String, pending: VerifiedDashboard?) {
+        settings.saveLoginDashboard(submittedApiPin, pending)
+        pinRevision++
+    }
+
+    /** The controller's firmware as last read; reading it in Compose recomposes when it changes. */
+    internal val firmware: String? get() = firmwareRevision.let { settings.getStringOrNull(FIRMWARE) }
+
+    /** The controller's firmware changed (from, to), until [closeFirmwareChange]. */
+    internal val firmwareChange: Pair<String, String>? get() = firmwareRevision.let { firmwareChange(settings) }
+    internal fun closeFirmwareChange() = settings.closeFirmwareChange()
+
+    /** The controller's auto-update setting as last read, cached per controller [name]: another's would be wrong. */
+    internal fun cachedAutoUpdate(name: String?): Boolean? =
+        autoUpdateKey(name).let { if (settings.hasKey(it)) settings.getBoolean(it, true) else null }
+    internal fun cacheAutoUpdate(name: String?, value: Boolean?) =
+        autoUpdateKey(name).let { if (value == null) settings.remove(it) else settings.putBoolean(it, value) }
+    private fun autoUpdateKey(name: String?) = "controllerAutoUpdate.$name"
+
     /** Callers check [pin] first. */
     private suspend fun <T> api(host: String, pick: suspend () -> DashboardTarget?, call: suspend LocalApi.() -> T): T =
         try {
@@ -46,7 +75,7 @@ class ControllerRepository(private val settings: Settings) {
         resolveDashboard(hotspot, settings, selected = selected)?.first
 
     /** Reaches the controller and notes its firmware: the Connection check. */
-    internal suspend fun reachable(host: String) = resolveDashboard(host, settings)?.also { (target, connection) ->
+    internal suspend fun reachable(host: String) = resolveDashboard(host, settings)?.also { [target, connection] ->
         dashboardProbeClient(connection).use { it.firmwareOf(target.host) }?.let { settings.noteFirmware(it) }
     } != null
 
