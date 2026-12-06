@@ -6,6 +6,7 @@ import ancic.karim.onlyheat.data.HeatRepository
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -62,6 +63,8 @@ class MainActivity : ComponentActivity() {
         scheduleHistorySync()
         scheduleAlerts(get<HeatRepository>().alertsEnabled)
         enableEdgeToEdge()
+        noNavBarScrim()
+        orientation = resources.configuration.orientation
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) requestScheduleTip(intent)
         setContent {
@@ -87,6 +90,24 @@ class MainActivity : ComponentActivity() {
                 acWifi = acWifi,
             )
         }
+    }
+
+    // No white scrim behind 3-button navigation: tabs have a bottom bar under it, and room and schedule content
+    // scrolls under it, where the icons sit on the content itself like with gesture navigation.
+    // Rotation doesn't recreate this activity (configChanges), and One UI turns the scrim back on then, so reapply.
+    private fun noNavBarScrim() {
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+    }
+
+    private var orientation = Configuration.ORIENTATION_UNDEFINED
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Only on rotation, where One UI does it and the rotation animation hides the one frame with the scrim.
+        if (Build.VERSION.SDK_INT < 29 || newConfig.orientation == orientation.also { orientation = newConfig.orientation }) return
+        // Setting false again is a no-op, so flip it, with false a frame later: both in one frame would cancel out.
+        window.isNavigationBarContrastEnforced = true
+        window.decorView.postOnAnimation(::noNavBarScrim)
     }
 
     private val acWifi by lazy { AcWifiAccess(get(), ::hasAcWifi, ::requestAcWifi) }

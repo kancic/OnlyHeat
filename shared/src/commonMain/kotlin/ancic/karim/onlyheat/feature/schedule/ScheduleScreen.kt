@@ -12,6 +12,7 @@ import ancic.karim.onlyheat.ui.cappedPadding
 import ancic.karim.onlyheat.ui.collapsing
 import ancic.karim.onlyheat.ui.collapsingBar
 import ancic.karim.onlyheat.ui.errorText
+import ancic.karim.onlyheat.ui.noBottom
 import ancic.karim.onlyheat.ui.onCardTonal
 import ancic.karim.onlyheat.ui.pinComplete
 import ancic.karim.onlyheat.ui.shared
@@ -111,7 +112,12 @@ fun ScheduleScreen(
         floatingActionButtonPosition = FabPosition.Center,
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
-        BoxWithConstraints(Modifier.padding(pad).consumeWindowInsets(pad).imePadding().fillMaxSize()) {
+        // The loaded list scrolls under the nav bar (its bottom inset goes into contentPadding below);
+        // the PIN prompt keeps it, so imePadding still lifts the field clear of the keyboard.
+        // Consume only what's applied here, or imePadding would subtract the nav bar the list doesn't skip.
+        val bottom = pad.calculateBottomPadding()
+        val outer = if (state == Load.Ready) pad.noBottom() else pad
+        BoxWithConstraints(Modifier.padding(outer).consumeWindowInsets(outer).imePadding().fillMaxSize()) {
             // The PIN prompt and messages scroll when the keyboard or a short screen leaves too little room.
             val formScroll = rememberScrollState()
             val fill = Modifier.verticalScroll(formScroll).heightIn(min = maxHeight)
@@ -122,7 +128,7 @@ fun ScheduleScreen(
                     scope.launch { load() }
                 }
                 Load.Ready -> LazyColumn(
-                    contentPadding = cappedPadding(720.dp, bottom = 96.dp),
+                    contentPadding = cappedPadding(720.dp, bottom = 96.dp + bottom),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {

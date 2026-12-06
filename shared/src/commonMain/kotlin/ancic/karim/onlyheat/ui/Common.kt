@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import org.jetbrains.compose.resources.getString
@@ -127,6 +128,13 @@ internal suspend fun errorText(e: Throwable): String {
     }
     if (known != null) Log.w("Showing error to user", e) else Log.e("Showing unexpected error to user", e)
     return known ?: getString(Res.string.failed)
+}
+
+/** These paddings without the bottom one, for content that scrolls under the nav bar and adds that inset at its end. */
+@Composable
+internal fun PaddingValues.noBottom(): PaddingValues {
+    val dir = LocalLayoutDirection.current
+    return PaddingValues(calculateStartPadding(dir), calculateTopPadding(), calculateEndPadding(dir), 0.dp)
 }
 
 @Composable

@@ -22,6 +22,7 @@ import ancic.karim.onlyheat.ui.Group
 import ancic.karim.onlyheat.ui.MorphBlob
 import ancic.karim.onlyheat.ui.NightInk
 import ancic.karim.onlyheat.ui.NightSky
+import ancic.karim.onlyheat.ui.noBottom
 import ancic.karim.onlyheat.ui.OnlyHeatTheme
 import ancic.karim.onlyheat.ui.RollingTemp
 import ancic.karim.onlyheat.ui.RoomActivity
@@ -76,7 +77,9 @@ internal fun RoomScreen(
         modifier = Modifier.shared("room-${room.id}"),
     ) { pad ->
           Column(
-            Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).wrapContentWidth().widthIn(max = 720.dp).padding(16.dp),
+            // Only the bottom inset inside the scroll: content scrolls under the nav bar (not the top bar), the last item still clears it
+            Modifier.padding(pad.noBottom()).fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(bottom = pad.calculateBottomPadding()).wrapContentWidth().widthIn(max = 720.dp).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
             val activity = RoomActivity(room, ac)
